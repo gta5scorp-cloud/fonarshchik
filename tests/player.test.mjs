@@ -82,3 +82,13 @@ test('dead when hp reaches zero; heal caps at maxHp', () => {
   for (let i = 0; i < 4; i++) { p.inv = 0; p.hurt(1); }
   assert.equal(p.dead, true);
 });
+
+test('an embedded flame cannot tunnel deeper into solid rock', async () => {
+  const { Player } = await import('../src/player.js');
+  const { gridWorld, px } = await import('./helpers.mjs');
+  const w = gridWorld(['##########', '#........#', '#........#', '##########']);
+  const { x, y } = px(1, 2);
+  const p = new Player(x - 3, y); // half inside the left wall
+  for (let i = 0; i < 60; i++) p.update(1 / 60, w, { x: x - 100, y });
+  assert.ok(p.x >= x - 6, `went into the wall: ${p.x} vs ${x}`);
+});

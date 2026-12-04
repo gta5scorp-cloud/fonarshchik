@@ -64,7 +64,7 @@ try {
     await page.waitForTimeout(1000);
     if (shots && Date.now() - lastShot > 8000) { lastShot = Date.now(); await page.screenshot({ path: path.join(shots, `bot-${n++}.png`) }); }
   }
-  const r = await page.evaluate(() => ({ frames: window.__bot.frames, visited: window.__bot.visited, room: window.__fonar.game.room && window.__fonar.game.room.id, sparks: window.__fonar.game.player.sparks }));
-  console.log(`fps ${(r.frames / +secs).toFixed(1)}; rooms ${r.visited.length}: ${r.visited.join(' ')}; now in ${r.room}; sparks ${r.sparks}`);
+  const r = await page.evaluate(() => ({ frames: window.__bot.frames, visited: window.__bot.visited, room: window.__fonar.game.room && window.__fonar.game.room.id, pos: [Math.floor(window.__fonar.game.player.x / 8), -Math.floor(window.__fonar.game.player.y / 8) - 1], target: window.__bot.i, sparks: window.__fonar.game.player.sparks }));
+  console.log(`fps ${(r.frames / +secs).toFixed(1)}; rooms ${r.visited.length}: ${r.visited.join(' ')}; now in ${r.room} at ${r.pos} (target #${r.target}); sparks ${r.sparks}`);
   if (errors.length) { console.log('ERRORS:\n' + [...new Set(errors)].join('\n')); process.exitCode = 1; }
 } finally { await browser.close(); srv.kill(); }

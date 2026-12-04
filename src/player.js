@@ -81,10 +81,27 @@ export class Player {
   _move(world, mx, my) {
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(mx), Math.abs(my)) / 2));
     const sx = mx / steps, sy = my / steps;
+    if (!this._free(world, this.x, this.y)) { // embedded (a tile appeared on the flame): only moves that free it
+      const n0 = this._overlap(world, this.x, this.y), n1 = this._overlap(world, this.x + mx, this.y + my);
+      if (n1 <= n0 + 1e-6) { this.x += mx; this.y += my; }
+      return;
+    }
     for (let i = 0; i < steps; i++) {
       if (sx) { if (this._free(world, this.x + sx, this.y)) this.x += sx; else { this.vx = 0; } }
       if (sy) { if (this._free(world, this.x, this.y + sy)) this.y += sy; else { this.vy = 0; } }
     }
+  }
+
+  // how much of the hitbox is inside solid tiles, px^2
+  _overlap(world, x, y) {
+    let a = 0;
+    const [tx0, ty1] = tileOf(x - R, y - R), [tx1, ty0] = tileOf(x + R, y + R);
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      if (!isSolid(world.get(tx, ty))) continue;
+      const ox = Math.min(x + R, (tx + 1) * 8) - Math.max(x - R, tx * 8), oy = Math.min(y + R, -ty * 8) - Math.max(y - R, -(ty + 1) * 8);
+      if (ox > 0 && oy > 0) a += ox * oy;
+    }
+    return a;
   }
 
   _free(world, x, y) {

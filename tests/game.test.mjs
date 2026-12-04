@@ -146,3 +146,28 @@ test('rooms entered are remembered and saved', () => {
   g.save();
   assert.ok(parseSave(st.raw).visited.includes('hub-street'));
 });
+
+test('entering the lair from the tunnel above never traps the flame in the closing doors', () => {
+  const ar = new Game(1, mem()).world.byId['cat-boss'];
+  for (let xt = ar.x0 - 1; xt <= ar.x1 + 1; xt++) {
+    const g = new Game(1, mem());
+    if (g.world.get(xt, ar.y1 + 1) !== 0) continue; // only the doorway columns
+    const p = g.player; p.x = xt * 8 + 4; p.y = -(ar.y1 + 8) * 8 + 4;
+    for (let i = 0; i < 600 && !g.boss.active; i++) go(g, 1, { stick: { x: 0, y: 1 } });
+    go(g, 10);
+    assert.ok(g.boss.active, 'fight started');
+    const y0 = p.y;
+    go(g, 30, { stick: { x: 0, y: 1 } });
+    assert.ok(p.y - y0 > 10, `stuck at column ${xt}`);
+  }
+});
+
+test('a flame embedded in a solid tile can still move out of it', () => {
+  const g = new Game(1, mem());
+  go(g);
+  const p = g.player, [tx, ty] = [Math.floor(p.x / 8), -Math.floor(p.y / 8) - 1];
+  g.world.set(tx, ty, 11); // a bone tile appears right on the flame
+  const y0 = p.y;
+  go(g, 30, { stick: { x: 0, y: 1 } });
+  assert.ok(p.y - y0 > 4);
+});

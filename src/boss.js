@@ -27,17 +27,20 @@ export class SpiderBoss {
 
   _emit(type, name) { if (this.onEvent) this.onEvent(type, name); }
 
-  _inside(p) {
+  // the fight starts only once the flame is well inside, clear of the doorways
+  _inside(p, m = 0) {
     const { x0, y0, x1, y1 } = this.arena;
-    return p.x >= x0 * TS && p.x <= (x1 + 1) * TS && p.y <= -y0 * TS && p.y >= -(y1 + 1) * TS;
+    return p.x >= x0 * TS + m && p.x <= (x1 + 1) * TS - m && p.y <= -y0 * TS - m && p.y >= -(y1 + 1) * TS + m;
   }
 
-  _setDoors(world, close) {
+  _setDoors(world, close, player = null) {
     if (close) {
       const { x0, y0, x1, y1 } = this.arena, ring = [];
       for (let x = x0 - 1; x <= x1 + 1; x++) ring.push([x, y1 + 1], [x, y0 - 1]);
       for (let y = y0; y <= y1; y++) ring.push([x0 - 1, y], [x1 + 1, y]);
-      this.doors = ring.filter(([x, y]) => world.get(x, y) === TILE.AIR);
+      // never close a tile onto the flame itself
+      const touches = (x, y) => player && player.x + 4 > x * TS && player.x - 4 < (x + 1) * TS && player.y + 4 > -(y + 1) * TS && player.y - 4 < -y * TS;
+      this.doors = ring.filter(([x, y]) => world.get(x, y) === TILE.AIR && !touches(x, y));
       for (const [x, y] of this.doors) world.set(x, y, TILE.BONE);
     } else {
       for (const [x, y] of this.doors) world.set(x, y, TILE.AIR);
@@ -58,9 +61,9 @@ export class SpiderBoss {
       return;
     }
     if (!this.active) {
-      if (this._inside(player)) this.active = true; else return;
+      if (this._inside(player, 2 * TS)) this.active = true; else return;
     }
-    if (this.doors.length === 0 && this.active && !this._closed) { this._closed = true; this._setDoors(world, true); this._emit('roar'); }
+    if (this.doors.length === 0 && this.active && !this._closed) { this._closed = true; this._setDoors(world, true, player); this._emit('roar'); }
     const fast = this.phase === 3 ? 1.6 : 1;
     const { x0, x1 } = this.arena, minX = x0 * TS + 16, maxX = (x1 + 1) * TS - 16;
 
