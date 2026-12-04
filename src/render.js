@@ -34,3 +34,127 @@ export function drawTiles(ctx, cache, cam, viewH, layer) {
     ctx.drawImage(e[layer], Math.round(-cam.x), Math.round(top - cam.y));
   }
 }
+
+// ---------------- lighting ----------------
+import { LightMap } from './light.js';
+import { isSolid, WALL } from './world.js';
+import { LANTERN_RGB, WINDOW_LIGHT, MUSHROOM_LIGHT, AMBIENT } from './palette.js';
+
+export const MOON = [0.70, 0.62, 1.0];
+const MARGIN = 14;
+const n255 = (c, k = 1) => [c[0] / 255 * k, c[1] / 255 * k, c[2] / 255 * k];
+
+export class Lighting {
+  constructor() {
+    this.canvas = mk(1, 1); this.ctx = this.canvas.getContext('2d');
+    this.wash = mk(1, 1); this.wctx = this.wash.getContext('2d');
+    this.map = null; this.glows = [];
+  }
+
+  // extra: [{x,y (world px), rgb:[0..1], r: glow radius px}] for moving lights (firefly, sparks)
+  update(world, cam, viewW, viewH, t, extra = []) {
+    const top = Math.floor(-cam.y / TS) + MARGIN, bot = Math.floor(-(cam.y + viewH) / TS) - MARGIN;
+    const h = top - bot + 1, w = WORLD_W;
+    if (!this.map || this.map.h !== h) {
+      this.map = new LightMap(w, h); this.pts = new LightMap(w, h);
+      this.canvas.width = this.wash.width = w; this.canvas.height = this.wash.height = h;
+      this.img = this.ctx.createImageData(w, h); this.wimg = this.wctx.createImageData(w, h);
+    }
+    const M = this.map; M.clear(AMBIENT.map(v => v * 0.9));
+    const L = this.pts; L.clear([0, 0, 0]);
+    this.top = top;
+    const glows = this.glows = [];
+    for (let row = 0; row < h; row++) {
+      const y = top - row;
+      for (let x = 0; x < w; x++) {
+        if (world.get(x, y) === 0 && world.getWall(x, y) === WALL.NONE) M.addSource(x, row, MOON);
+      }
+    }
+    for (const l of world.lanterns) {
+      if (l.y > top || l.y < bot) continue;
+      if (!l.lit) continue;
+      const f = 0.92 + 0.08 * Math.sin(t * 13 + l.t * 7) * Math.sin(t * 5.3 + l.t);
+      L.addSource(l.x, top - l.y, n255(LANTERN_RGB[l.color], f));
+      glows.push({ x: l.x * TS + 4, y: -(l.y + 1) * TS + 3, rgb: n255(LANTERN_RGB[l.color], f), r: 22 });
+    }
+    for (const d of world.decor) {
+      if (d.y > top || d.y < bot) continue;
+      if (d.kind === 'window' && d.lit) {
+        const c = n255(WINDOW_LIGHT[d.hue], 0.72);
+        L.addSource(d.x, top - d.y, c); L.addSource(d.x + 1, top - d.y - 1, c);
+        glows.push({ x: d.x * TS + 8, y: -(d.y + 1) * TS - 1, rgb: n255(WINDOW_LIGHT[d.hue], 0.5), r: 14 });
+      } else if (d.kind === 'mushroom' || d.kind === 'crystal') {
+        const pulse = 0.75 + 0.25 * Math.sin(t * 2 + d.v * 20);
+        const c = n255(MUSHROOM_LIGHT[d.hue], 0.7 * pulse);
+        L.addSource(d.x, top - d.y, c);
+        glows.push({ x: d.x * TS + 4, y: -(d.y + 1) * TS + 5, rgb: c, r: 9 });
+      }
+    }
+    for (const e of extra) {
+      const tx = Math.floor(e.x / TS), ty = Math.floor(-e.y / TS);
+      L.addSource(tx, top - ty, e.rgb);
+      glows.push(e);
+    }
+    const solid = (x, row) => isSolid(world.get(x, top - row));
+    M.propagate(solid); L.propagate(solid);
+    // upload: total = moon*0.8 + points; wash = points only
+    const d = this.img.data, wd = this.wimg.data;
+    for (let i = 0; i < w * h; i++) {
+      const k = i * 4;
+      d[k] = Math.min(255, (M.r[i] * 0.8 + L.r[i]) * 255); d[k + 1] = Math.min(255, (M.g[i] * 0.8 + L.g[i]) * 255); d[k + 2] = Math.min(255, (M.b[i] * 0.8 + L.b[i]) * 255); d[k + 3] = 255;
+      wd[k] = L.r[i] * 255; wd[k + 1] = L.g[i] * 255; wd[k + 2] = L.b[i] * 255; wd[k + 3] = 255;
+    }
+    this.ctx.putImageData(this.img, 0, 0);
+    this.wctx.putImageData(this.wimg, 0, 0);
+  }
+
+  // Multiply the (opaque) tile scene by light, keep its alpha, add colour wash.
+  apply(sceneCtx, cam, maskCanvas) {
+    const x = Math.round(-cam.x), y = Math.round(-(this.top + 1) * TS - cam.y);
+    const W = this.canvas.width * TS, H = this.canvas.height * TS;
+    sceneCtx.save();
+    sceneCtx.imageSmoothingEnabled = true;
+    sceneCtx.globalCompositeOperation = 'multiply';
+    sceneCtx.drawImage(this.canvas, x, y, W, H);
+    sceneCtx.globalCompositeOperation = 'lighter';
+    sceneCtx.globalAlpha = 0.32;
+    sceneCtx.drawImage(this.wash, x, y, W, H);
+    sceneCtx.globalAlpha = 1;
+    sceneCtx.globalCompositeOperation = 'destination-in';
+    sceneCtx.imageSmoothingEnabled = false;
+    sceneCtx.drawImage(maskCanvas, 0, 0);
+    sceneCtx.restore();
+  }
+
+  drawGlows(ctx, cam) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const g of this.glows) {
+      const spr = glowSprite(g.rgb, g.r);
+      ctx.drawImage(spr, Math.round(g.x - cam.x - g.r), Math.round(g.y - cam.y - g.r));
+    }
+    ctx.restore();
+  }
+}
+
+// Pixel-stepped halo sprites, cached by quantised colour/radius.
+const glowCache = new Map();
+function glowSprite(rgb, r) {
+  const q = rgb.map(v => Math.round(Math.min(1, v) * 15));
+  const key = q.join(',') + ':' + r;
+  let c = glowCache.get(key);
+  if (c) return c;
+  c = mk(r * 2 + 1, r * 2 + 1);
+  const g = c.getContext('2d'), img = g.createImageData(c.width, c.height);
+  for (let j = 0; j <= 2 * r; j++) for (let i = 0; i <= 2 * r; i++) {
+    const d = Math.hypot(i - r, j - r) / r;
+    if (d >= 1) continue;
+    const a = Math.round(Math.pow(1 - d, 2.2) * 5) / 5 * 0.55;
+    const k = (j * c.width + i) * 4;
+    img.data[k] = q[0] * 17; img.data[k + 1] = q[1] * 17; img.data[k + 2] = q[2] * 17; img.data[k + 3] = a * 255;
+  }
+  g.putImageData(img, 0, 0);
+  if (glowCache.size > 400) glowCache.clear();
+  glowCache.set(key, c);
+  return c;
+}
