@@ -1,0 +1,226 @@
+// Pixel sprites and animated world decoration (lanterns, plants, crystals, signs, garlands, firefly).
+import { TS } from './tiles.js';
+import { isSolid } from './world.js';
+import { LANTERN_RGB, FLOWER_COLORS, MUSHROOM_HUES, RAMPS } from './palette.js';
+import { hash2 } from './rng.js';
+
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const shade = (c, k) => [Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k)];
+const tint = (c, w, k) => [c[0] + (w[0] - c[0]) * k, c[1] + (w[1] - c[1]) * k, c[2] + (w[2] - c[2]) * k];
+const WHITE = [255, 255, 240];
+
+// Build a canvas from string art. key maps chars -> rgb (or [rgb, alpha]).
+const cache = new Map();
+export function art(id, rows, key) {
+  let c = cache.get(id);
+  if (c) return c;
+  c = mk(rows[0].length, rows.length);
+  const g = c.getContext('2d');
+  rows.forEach((row, y) => [...row].forEach((ch, x) => {
+    const v = key[ch]; if (!v) return;
+    const [rgb, a] = Array.isArray(v[0]) ? v : [v, 1];
+    g.fillStyle = css(rgb, a); g.fillRect(x, y, 1, 1);
+  }));
+  cache.set(id, c);
+  return c;
+}
+
+const IRON = { o: [40, 34, 56], I: [62, 54, 86], i: [120, 110, 150], h: [170, 160, 200] };
+
+const LANTERN_ROWS = [
+  '...o...',
+  '..oho..',
+  '.IIIII.',
+  'IihhhiI',
+  '.I...I.',
+  '.IgcgI.',
+  '.IcFcI.',
+  '.IcWcI.',
+  '.IgcgI.',
+  'IIiiiII',
+  '.IIIII.',
+  '..I.I..',
+];
+function lanternSprite(color, lit, flick) {
+  const base = LANTERN_RGB[color];
+  const key = { ...IRON };
+  if (lit) {
+    key.g = tint(base, WHITE, 0.15); key.c = tint(base, WHITE, 0.45); key.F = tint(base, WHITE, 0.75 + flick * 0.1); key.W = WHITE;
+    key['.'] = null;
+  } else {
+    key.g = shade(base, 0.22); key.c = shade(base, 0.3); key.F = shade(base, 0.35); key.W = shade(base, 0.4);
+  }
+  return art(`lan:${color}:${lit}:${flick}`, LANTERN_ROWS.map((r, y) => y === 4 && lit ? '.IgggI.' : r), key);
+}
+
+const FIREFLY = [
+  ['.ww...ww.', 'wWw...wWw', '.wwcccww.', '..cyyyc..', '.cyeyeyc.', '.cyyyyyc.', '..cyyyc..', '...coc...', '....o....'],
+  ['.........', '.........', 'wwwcccwww', 'wWcyyycWw', '.cyeyeyc.', '.cyyyyyc.', '..cyyyc..', '...coc...', '....o....'],
+];
+export function drawFirefly(ctx, x, y, t, rgb = [255, 200, 100]) {
+  const f = Math.floor(t * 12) % 2;
+  const blink = (t % 3.2) < 0.12;
+  const key = { w: [[190, 240, 255], 0.7], W: [[240, 255, 255], 0.9], c: tint(rgb, [255, 120, 40], 0.35), y: tint(rgb, WHITE, 0.75), e: blink ? tint(rgb, WHITE, 0.75) : [60, 30, 40], o: rgb };
+  const spr = art(`ff:${f}:${blink}:${rgb.join()}`, FIREFLY[f], key);
+  ctx.drawImage(spr, Math.round(x - 4), Math.round(y - 4 + (f ? 0 : -0)));
+}
+
+// ---------- world decoration ----------
+function swayAt(x, y, t, wind) { return Math.sin(t * 2.1 + x * 0.35 + y * 0.2) * 0.8 + wind; }
+
+export function drawDecor(ctx, world, cam, view, t, pass, wind = 0) {
+  const top = Math.floor(-cam.y / TS) + 2, bot = Math.floor(-(cam.y + view.h) / TS) - 4;
+  const ox = -Math.round(cam.x), oy = -Math.round(cam.y);
+  const P = (tx, ty) => [tx * TS + ox, -(ty + 1) * TS + oy]; // top-left of tile on screen
+  for (const d of world.decor) {
+    if (d.y > top || d.y < bot) continue;
+    const [px, py] = P(d.x, d.y);
+    switch (d.kind) {
+      case 'tuft': if (pass === 'base') drawTuft(ctx, px, py, d, t, wind); break;
+      case 'flower': if (pass === 'base') drawFlower(ctx, px, py, d, t, wind); break;
+      case 'vine': if (pass === 'base') drawVine(ctx, px, py, d, t, wind); break;
+      case 'mushroom': drawMushroom(ctx, px, py, d, t, pass); break;
+      case 'crystal': drawCrystal(ctx, px, py, d, t, pass); break;
+      case 'sign': if (pass === 'base') drawSign(ctx, px, py, d, t, wind); break;
+      case 'garland': drawGarland(ctx, world, d, P, t, pass, wind); break;
+    }
+  }
+  for (const l of world.lanterns) {
+    if (l.y > top || l.y < bot) continue;
+    const [px, py] = P(l.x, l.y);
+    const hang = l.mount === 'tile' && isSolid(world.get(l.x, l.y + 1));
+    const sw = hang ? Math.round(Math.sin(t * 1.7 + l.t) * 0.6 + wind * 0.6) : 0;
+    if (pass === 'base') {
+      if (hang) { ctx.fillStyle = css(IRON.I); ctx.fillRect(px + 3, py, 1, 2); }
+      if (!l.lit) ctx.drawImage(lanternSprite(l.color, false, 0), px + sw, py + (hang ? 1 : -4));
+    } else if (l.lit) {
+      const flick = Math.floor((Math.sin(t * 11 + l.t * 9) + 1) * 1.5);
+      ctx.drawImage(lanternSprite(l.color, true, flick), px + sw, py + (hang ? 1 : -4));
+    }
+  }
+}
+
+function drawTuft(ctx, x, y, d, t, wind) {
+  const s = swayAt(d.x, d.y, t, wind);
+  const g = RAMPS.grass;
+  for (let i = 0; i < 5; i++) {
+    const h = 3 + Math.floor(hash2(3, d.x * 7 + i, d.y) * 4), bx = x + 1 + i + (i > 2 ? 1 : 0);
+    for (let k = 0; k < h; k++) {
+      const off = Math.round(s * (k / h) * (i % 2 ? 1 : 0.7));
+      ctx.fillStyle = css(g[Math.min(5, 2 + (k > h / 2 ? 1 : 0) + (k === h - 1 ? 1 : 0))]);
+      ctx.fillRect(bx + off, y + 7 - k, 1, 1);
+    }
+  }
+}
+
+function drawFlower(ctx, x, y, d, t, wind) {
+  const s = swayAt(d.x, d.y, t, wind);
+  const h = 4 + Math.floor(d.v * 4), c = FLOWER_COLORS[d.hue];
+  const g = RAMPS.grass;
+  for (let k = 0; k < h; k++) { ctx.fillStyle = css(g[2]); ctx.fillRect(x + 3 + Math.round(s * k / h), y + 7 - k, 1, 1); }
+  ctx.fillStyle = css(g[3]); ctx.fillRect(x + 2, y + 5, 1, 1); ctx.fillRect(x + 4, y + 4, 1, 1);
+  const hx = x + 3 + Math.round(s), hy = y + 7 - h;
+  ctx.fillStyle = css(shade(c, 0.7)); ctx.fillRect(hx - 1, hy, 3, 1); ctx.fillRect(hx, hy - 1, 1, 3);
+  ctx.fillStyle = css(c); ctx.fillRect(hx - 1, hy - 1, 1, 1); ctx.fillRect(hx + 1, hy - 1, 1, 1);
+  ctx.fillStyle = css([255, 240, 160]); ctx.fillRect(hx, hy, 1, 1);
+}
+
+function drawVine(ctx, x, y, d, t, wind) {
+  const len = d.len * TS - 2, g = RAMPS.grass;
+  const bx = x + 2 + Math.floor(d.v * 4);
+  for (let k = 0; k < len; k++) {
+    const s = Math.round((Math.sin(t * 1.6 + d.x + k * 0.15) * 0.8 + wind * 0.8) * (k / len) * 2 + Math.sin(k * 0.7) * 0.6);
+    ctx.fillStyle = css(g[1 + (k % 3 === 0 ? 1 : 0)]); ctx.fillRect(bx + s, y + k, 1, 1);
+    if (k % 3 === 1) { const side = (k >> 1) % 2 ? 1 : -1; ctx.fillStyle = css(g[3]); ctx.fillRect(bx + s + side, y + k, 1, 1); ctx.fillStyle = css(g[4]); ctx.fillRect(bx + s + side * 2, y + k - 1, 1, 1); }
+    if (k % 9 === 7 && d.v > 0.4) { ctx.fillStyle = css(FLOWER_COLORS[(d.x + k) % 5]); ctx.fillRect(bx + s - 1, y + k, 1, 1); }
+  }
+}
+
+function drawMushroom(ctx, x, y, d, t, pass) {
+  const H = MUSHROOM_HUES[d.hue];
+  const big = d.v > 0.5, cx = x + 3, base = y + 7;
+  const sh = big ? 5 : 3, cw = big ? 7 : 5, ch = big ? 3 : 2;
+  if (pass === 'base') {
+    ctx.fillStyle = css([200, 190, 220]); ctx.fillRect(cx, base - sh + 1, 1, sh);
+    ctx.fillStyle = css([140, 130, 170]); ctx.fillRect(cx + 1, base - sh + 2, 1, sh - 1);
+    if (d.v > 0.75) { ctx.fillStyle = css(H[1]); ctx.fillRect(cx - 3, base - 1, 3, 2); ctx.fillStyle = css(H[2]); ctx.fillRect(cx - 3, base - 2, 3, 1); }
+    return;
+  }
+  const pulse = 0.8 + 0.2 * Math.sin(t * 2 + d.v * 20);
+  const top = base - sh - ch + 1;
+  for (let j = 0; j < ch; j++) {
+    const w = cw - (ch - 1 - j) * 2;
+    ctx.fillStyle = css(shade(H[j === 0 ? 3 : 2], pulse)); ctx.fillRect(cx - (w >> 1), top + j, w, 1);
+  }
+  ctx.fillStyle = css(H[1]); ctx.fillRect(cx - (cw >> 1), top + ch, cw, 1);
+  ctx.fillStyle = css(WHITE); ctx.fillRect(cx - 1, top + 1, 1, 1); if (big) ctx.fillRect(cx + 2, top + 2, 1, 1);
+}
+
+function drawCrystal(ctx, x, y, d, t, pass) {
+  if (pass !== 'emit') return;
+  const H = MUSHROOM_HUES[d.hue], left = d.side === 0;
+  const pulse = 0.75 + 0.25 * Math.sin(t * 1.5 + d.v * 30);
+  const shards = [[0, 5, 0], [2, 4, -1], [4, 3, 1]];
+  for (const [o, len, dy] of shards) {
+    for (let k = 0; k < len; k++) {
+      const xx = left ? x + k : x + 7 - k, yy = y + 4 + dy + o - Math.floor(k * 0.7) - 1;
+      ctx.fillStyle = css(shade(H[k === len - 1 ? 3 : 2], pulse)); ctx.fillRect(xx, yy, 1, 2);
+      ctx.fillStyle = css(shade(H[1], pulse)); ctx.fillRect(xx, yy + 2, 1, 1);
+    }
+  }
+}
+
+function drawSign(ctx, x, y, d, t, wind) {
+  const W = RAMPS.wood, right = d.side === 0;
+  const bx = right ? x + 8 : x - 12, ang = Math.sin(t * 1.3 + d.v * 9) * 0.6 + wind;
+  ctx.fillStyle = css(IRON.I); ctx.fillRect(right ? x + 6 : x - 6, y + 1, 9, 1);
+  const off = Math.round(ang);
+  ctx.fillStyle = css(IRON.i); ctx.fillRect(bx + 1, y + 2, 1, 2); ctx.fillRect(bx + 8, y + 2, 1, 2);
+  ctx.fillStyle = css(W[1]); ctx.fillRect(bx + off, y + 4, 10, 7);
+  ctx.fillStyle = css(W[3]); ctx.fillRect(bx + off + 1, y + 5, 8, 5);
+  ctx.fillStyle = css(W[4]); ctx.fillRect(bx + off + 1, y + 5, 8, 1);
+  // icon: mug / key / star
+  const icon = Math.floor(d.v * 3), ix = bx + off + 3, iy = y + 6;
+  if (icon === 0) { ctx.fillStyle = css([255, 210, 120]); ctx.fillRect(ix, iy, 3, 3); ctx.fillRect(ix + 3, iy + 1, 1, 1); ctx.fillStyle = css([255, 255, 230]); ctx.fillRect(ix, iy, 3, 1); }
+  else if (icon === 1) { ctx.fillStyle = css([255, 220, 90]); ctx.fillRect(ix, iy + 1, 4, 1); ctx.fillRect(ix, iy, 1, 3); ctx.fillRect(ix + 3, iy + 2, 1, 1); }
+  else { ctx.fillStyle = css([120, 230, 255]); ctx.fillRect(ix + 1, iy, 1, 3); ctx.fillRect(ix, iy + 1, 3, 1); }
+}
+
+const GARLAND_COLS = [[255, 179, 71], [79, 227, 208], [255, 111, 181], [182, 255, 92]];
+function drawGarland(ctx, world, d, P, t, pass, wind) {
+  let L = world.edgeL(d.y), R = world.edgeR(d.y) - 1;
+  while (L < R && isSolid(world.get(L, d.y))) L++;
+  while (R > L && isSolid(world.get(R, d.y))) R--;
+  const [x0, y0] = P(L, d.y), [x1] = P(R, d.y);
+  const span = x1 + TS - x0, sag = d.sag * TS;
+  for (let i = 0; i <= span; i++) {
+    const tt = i / span, yy = y0 + 1 + Math.round(Math.sin(tt * Math.PI) * (sag + Math.sin(t * 1.2 + d.v * 9) * 1.5 + wind * 2));
+    if (pass === 'base') { ctx.fillStyle = css([40, 30, 50]); ctx.fillRect(x0 + i, yy, 1, 1); }
+    else if (i % 7 === 3) {
+      const k = Math.floor(i / 7), c = GARLAND_COLS[(k + Math.floor(d.v * 4)) % 4];
+      const on = 0.7 + 0.3 * Math.sin(t * 3 + k * 1.7);
+      ctx.fillStyle = css(shade(c, on)); ctx.fillRect(x0 + i - 1, yy + 1, 3, 2); ctx.fillRect(x0 + i, yy + 3, 1, 1);
+      ctx.fillStyle = css(tint(c, WHITE, 0.6)); ctx.fillRect(x0 + i, yy + 1, 1, 1);
+    }
+  }
+}
+
+// garland bulbs as light sources (world px), sampled sparsely
+export function garlandLights(world, cam, view, t) {
+  const out = [];
+  const top = Math.floor(-cam.y / TS) + 2, bot = Math.floor(-(cam.y + view.h) / TS) - 4;
+  for (const d of world.decor) {
+    if (d.kind !== 'garland' || d.y > top || d.y < bot) continue;
+    let L = world.edgeL(d.y), R = world.edgeR(d.y) - 1;
+    while (L < R && isSolid(world.get(L, d.y))) L++;
+    while (R > L && isSolid(world.get(R, d.y))) R--;
+    const x0 = L * TS, span = (R + 1) * TS - x0, y0 = -(d.y + 1) * TS + 1, sag = d.sag * TS;
+    for (let i = 3, k = 0; i <= span; i += 7, k++) {
+      const yy = y0 + Math.sin(i / span * Math.PI) * sag + 2;
+      const c = GARLAND_COLS[(k + Math.floor(d.v * 4)) % 4];
+      out.push({ x: x0 + i, y: yy, rgb: c.map(v => v / 255 * 0.55), r: 6, noMap: k % 2 === 1 });
+    }
+  }
+  return out;
+}

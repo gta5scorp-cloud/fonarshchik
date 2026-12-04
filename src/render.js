@@ -92,7 +92,7 @@ export class Lighting {
     }
     for (const e of extra) {
       const tx = Math.floor(e.x / TS), ty = Math.floor(-e.y / TS);
-      L.addSource(tx, top - ty, e.rgb);
+      if (!e.noMap) L.addSource(tx, top - ty, e.rgb);
       glows.push(e);
     }
     const solid = (x, row) => isSolid(world.get(x, top - row));

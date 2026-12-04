@@ -13,7 +13,7 @@ const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: +w, height: +h }, deviceScaleFactor: 2 });
   const errors = [];
-  page.on('pageerror', e => errors.push(String(e)));
+  page.on('pageerror', e => errors.push(String(e.stack || e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(`http://localhost:${port}/index.html?${query}`);
   await page.waitForTimeout(+wait);

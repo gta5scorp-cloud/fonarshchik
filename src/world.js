@@ -184,7 +184,9 @@ export class World {
     let k = 0;
     while (y < base + CHUNK_H - 15) {
       if (k % 3 === 2) { bridge(y); y += 4 + Math.floor(rng() * 2); }
-      else { const h = house(side, y, false); side = 1 - side; y = (h ? h.top : y + 6) + 2 + Math.floor(rng() * 2); }
+      else {
+        if (rng() < 0.55) decor('garland', 0, y - 1, { sag: 1 + rng() * 2.5 });
+        const h = house(side, y, false); side = 1 - side; y = (h ? h.top : y + 6) + 2 + Math.floor(rng() * 2); }
       k++;
     }
 
