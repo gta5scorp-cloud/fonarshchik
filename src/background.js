@@ -28,10 +28,11 @@ export class Background {
     this.sky = this._sky(w, h);
     this.stars = this._stars(w, 900);
     this.moon = this._moon();
+    // horizontally tiling skylines standing on the street horizon, far to near
     this.layers = [
-      { c: this._city(w, 720, 0, [60, 32, 104], [84, 46, 126], 0.45, 5), f: 0.10, a: 0.55 },
-      { c: this._city(w, 720, 1, [38, 20, 74], [64, 32, 102], 0.6, 6), f: 0.2, a: 0.8 },
-      { c: this._city(w, 720, 2, [20, 11, 46], [44, 20, 76], 0.8, 7), f: 0.34, a: 1 },
+      { c: this._skyline(320, 230, 0, [58, 30, 100], [86, 48, 130], 5), f: 0.12, a: 0.6, base: 0.55 },
+      { c: this._skyline(300, 190, 1, [36, 18, 70], [64, 32, 104], 6), f: 0.25, a: 0.85, base: 0.62 },
+      { c: this._skyline(280, 150, 2, [19, 10, 42], [44, 20, 76], 7), f: 0.42, a: 1, base: 0.7 },
     ];
     this.aur = mk(w, 140); this.aurCtx = this.aur.getContext('2d'); this.aurImg = this.aurCtx.createImageData(w, 140);
     this.clouds = this._clouds(w, 400);
@@ -87,6 +88,54 @@ export class Background {
   }
 
   // Tall repeating strip of a vertical city: towers, spires, bridges with lit windows.
+  _skyline(w, h, layer, dark, rim, winSize) {
+    const c = mk(w, h), g = c.getContext('2d'), img = g.createImageData(w, h), d = img.data;
+    const S = this.seed + 700 + layer * 131;
+    const solid = new Uint8Array(w * h), wins = [];
+    const fill = (x0, y0, x1, y1) => { for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) for (let x = x0; x < x1; x++) solid[y * w + ((x % w) + w) % w] = 1; };
+    let x = 0, i = 0;
+    while (x < w) {
+      const bw = 14 + Math.floor(hash2(S, i, 1) * (18 + layer * 6));
+      const tall = hash2(S, i, 2);
+      const bh = Math.floor((0.25 + tall * 0.55) * h * (layer === 0 ? 1 : 0.9));
+      const top = h - bh;
+      fill(x, top, x + bw, h);
+      const roof = hash2(S, i, 3);
+      if (roof < 0.45) { // gable
+        for (let k = 0; k <= bw >> 1; k++) fill(x + k, top - k, x + bw - k, top - k + 1);
+      } else if (roof < 0.65) { // tower with a spire
+        const tw = Math.max(5, bw >> 2), tx = x + (bw >> 1) - (tw >> 1);
+        fill(tx, top - 26, tx + tw, top);
+        for (let k = 0; k < 14; k++) fill(tx + (k >> 2), top - 26 - k, tx + tw - (k >> 2), top - 25 - k);
+      } else if (roof < 0.8) { // dome
+        const r = bw >> 1;
+        for (let k = 0; k <= r; k++) { const hw = Math.round(Math.sqrt(r * r - k * k)); fill(x + r - hw, top - k, x + r + hw, top - k + 1); }
+      }
+      if (hash2(S, i, 4) < 0.6) fill(x + 3, top - 7, x + 5, top);   // chimney
+      for (let wy = top + 4; wy < h - 6; wy += winSize + 3) for (let wx = x + 3; wx < x + bw - 3; wx += winSize + 1)
+        if (hash2(S + 9, wx, wy) < 0.3) wins.push([wx, wy]);
+      x += bw + (hash2(S, i, 5) < 0.3 ? 2 + Math.floor(hash2(S, i, 6) * 6) : 0); i++;
+    }
+    const winCols = [[255, 200, 110], [120, 230, 240], [255, 140, 210], [200, 250, 120]];
+    for (let y = 0; y < h; y++) for (let xx = 0; xx < w; xx++) {
+      const k = (y * w + xx) * 4, ii = y * w + xx;
+      if (!solid[ii]) continue;
+      const edge = (y > 0 && !solid[ii - w]) || (xx > 0 && !solid[ii - 1]);
+      const col = edge ? rim : mix(dark, rim, fbm(S + 7, xx / 6, y / 6, 2) * 0.25);
+      d[k] = col[0]; d[k + 1] = col[1]; d[k + 2] = col[2]; d[k + 3] = 255;
+    }
+    for (const [wx, wy] of wins) {
+      const col = winCols[Math.floor(hash2(S + 11, wx, wy) * 4)], dim = 0.4 + layer * 0.2;
+      for (let j = 0; j < winSize - 3; j++) for (let ii = 0; ii < winSize - 4; ii++) {
+        const xx = (wx + ii) % w, y = wy + j; if (y >= h || !solid[y * w + xx]) continue;
+        const k = (y * w + xx) * 4; d[k] = col[0] * dim; d[k + 1] = col[1] * dim; d[k + 2] = col[2] * dim;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    c.fill = `rgb(${dark[0]},${dark[1]},${dark[2]})`;
+    return c;
+  }
+
   _city(w, h, layer, dark, rim, density, winSize) {
     const c = mk(w, h), g = c.getContext('2d'), img = g.createImageData(w, h), d = img.data;
     const S = this.seed + 500 + layer * 97;
@@ -227,8 +276,9 @@ export class Background {
     const w = this.w, h = this.h;
     ctx.drawImage(this.sky, 0, 0);
     // stars (slow parallax, wraps vertically)
-    const so = ((-cam.y * 0.04) % this.stars.h + this.stars.h) % this.stars.h;
-    for (const s of this.stars.list) {
+    const so = ((-cam.y * 0.04) % this.stars.h + this.stars.h) % this.stars.h, sx = ((-cam.x * 0.03) % w + w) % w;
+    for (const s0 of this.stars.list) {
+      const s = { ...s0, x: (s0.x + sx) % w | 0 };
       let y = s.y + so - this.stars.h; if (y < -4) y += this.stars.h; if (y > h * 0.8) continue;
       const tw = 0.55 + 0.45 * Math.sin(t * s.sp + s.ph);
       const fade = 1 - Math.max(0, (y / h - 0.45) / 0.35);
@@ -248,13 +298,17 @@ export class Background {
     // moon
     ctx.drawImage(this.moon, Math.floor(w * 0.36), Math.floor(h * 0.07));
     // clouds drift
-    const cy = ((-cam.y * 0.08) % 400 + 400) % 400, cx = Math.floor(t * 3) % w;
+    const cy = ((-cam.y * 0.08) % 400 + 400) % 400, cx = ((Math.floor(t * 3 + cam.x * 0.06) % w) + w) % w;
     for (const dx of [-cx, w - cx]) for (const dy of [cy - 400, cy]) ctx.drawImage(this.clouds, dx, Math.floor(dy + h * 0.25));
     // city layers
+    const street = -40 - cam.y; // screen y of the street surface
     for (const L of this.layers) {
-      const H = L.c.height, off = ((-cam.y * L.f) % H + H) % H;
+      const W = L.c.width, H = L.c.height, ox = ((-cam.x * L.f) % W + W) % W;
+      const bottom = Math.floor(h * L.base + (street - h * L.base) * L.f * 2.2);
+      if (bottom - H > h) continue;
       ctx.globalAlpha = L.a;
-      for (let y = off - H; y < h; y += H) ctx.drawImage(L.c, 0, Math.floor(y));
+      for (let x = ox - W; x < w; x += W) ctx.drawImage(L.c, Math.floor(x), bottom - H);
+      ctx.fillStyle = L.c.fill; ctx.fillRect(0, bottom, w, h - bottom);
     }
     ctx.globalAlpha = 1;
   }

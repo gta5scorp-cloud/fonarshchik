@@ -5,7 +5,9 @@ const root = new URL('../', import.meta.url);
 
 test('service worker caches every game file', () => {
   const sw = fs.readFileSync(new URL('sw.js', root), 'utf8');
-  const files = fs.readdirSync(new URL('src/', root)).filter(f => f.endsWith('.js')).map(f => `./src/${f}`);
+  const files = fs.readdirSync(new URL('src/', root), { recursive: true }).filter(f => f.endsWith('.js')).map(f => `./src/${f.split(String.fromCharCode(92)).join('/')}`);
+  assert.ok(files.includes('./src/zones/hub.js'));
+  for (const m of sw.matchAll(/'\.\/src\/([^']+)'/g)) assert.ok(fs.existsSync(new URL('src/' + m[1], root)), `${m[1]} listed but missing`);
   for (const f of [...files, './index.html', './manifest.webmanifest', './icons/icon-180.png', './icons/icon-512.png']) assert.ok(sw.includes(`'${f}'`), `${f} not cached`);
 });
 

@@ -82,7 +82,7 @@ export function ambientSpawn(ps, world, cam, view, dt, rng) {
   const count = (k) => { let n = 0; for (const p of ps.list) if (p.kind === k) n++; return n; };
   if (count('firefly') < 18 && rng() < dt * 6) ps.emit('firefly', cam.x + rng() * view.w, cam.y + rng() * view.h);
   if (count('dust') < 30 && rng() < dt * 8) ps.emit('dust', cam.x + rng() * view.w, cam.y + rng() * view.h);
-  if (rng() < dt * 0.8) ps.emit('leaf', cam.x - 4, cam.y + rng() * view.h * 0.8);
+  if (top > 6 && rng() < dt * 0.8) ps.emit('leaf', cam.x - 4, cam.y + rng() * view.h * 0.8);
   for (const l of world.lanterns) {
     if (!l.lit || l.y > top + 1 || l.y < bot - 1) continue;
     if (rng() < dt * 1.2) ps.emit('spark', l.x * TS + 3 + rng() * 2, -(l.y + 1) * TS + 2, 1, { c: LANTERN_RGB[l.color] });

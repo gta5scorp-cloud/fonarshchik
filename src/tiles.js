@@ -2,7 +2,7 @@
 // Patterns are computed in world pixel space, so nothing repeats from tile to tile.
 import { hash2, fbm, noise2 } from './rng.js';
 import { RAMPS, WINDOW_HUES, FLOWER_COLORS } from './palette.js';
-import { TILE, WALL, WORLD_W, CHUNK_H, isSolid } from './world.js';
+import { TILE, WALL, CELL_W, CELL_H, isSolid } from './world.js';
 
 export const TS = 8;
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => v / 16);
@@ -72,6 +72,27 @@ const MAT = {
     }
   },
 };
+// pale bone: knobbly, with dark pits and the odd skull-like pair of holes
+MAT[TILE.BONE] = {
+  r: 'bone', f: (S, x, y) => {
+    const w = worley(S + 50, x + 0.5, y + 0.5, 5);
+    if (w.d2 - w.d1 < 0.8) return 0.6;
+    let v = 3.4 + w.id * 1.2 - ((x - w.fx) + (y - w.fy)) / 5;
+    if (w.id > 0.9 && w.d1 > 1.2 && w.d1 < 2) v = 0.8;
+    return v + (noise2(S + 51, x / 2, y / 2) - 0.5) * 0.8;
+  }
+};
+// barricade planks: diagonal boards with nail heads, clearly breakable
+MAT[TILE.PLANK] = {
+  r: 'plank', f: (S, x, y) => {
+    const k = ((x + y) % 6 + 6) % 6;
+    if (k === 0) return 0.4;
+    let v = 2.6 + (fbm(S + 52, (x - y) / 6, (x + y) / 1.5, 2) - 0.5) * 2;
+    if (k === 1) v += 1;
+    if (hash2(S + 53, Math.floor((x + y) / 6), Math.floor((x - y) / 5)) > 0.8 && k === 3 && ((x - y) & 7) === 0) v = 5.2;
+    return v;
+  }
+};
 const roofShade = (S, x, y) => {
   const row = Math.floor(y / 3), off = (row & 1) * 2;
   const ir = ((y % 3) + 3) % 3, ic = ((x + off) % 4 + 4) % 4;
@@ -105,6 +126,16 @@ const WMAT = {
     r: 'wTimber', f: (S, x, y) => 2.1 + (fbm(S + 25, x / 2, y / 2, 2) - 0.5) * 1.8 + (hash2(S + 26, x, y) < 0.04 ? -1 : 0)
   },
 };
+// crypt wall: big dark blocks with rows of burial niches
+WMAT[WALL.CRYPT] = {
+  r: 'wCrypt', f: (S, x, y) => {
+    const row = Math.floor(y / 10), off = (row & 1) * 8, ir = ((y % 10) + 10) % 10, ic = ((x + off) % 16 + 16) % 16;
+    if (ir === 9 || ic === 15) return 0.2;
+    const cell = hash2(S + 60, Math.floor((x + off) / 16), row);
+    if (cell > 0.78 && ir >= 3 && ir <= 7 && ic >= 4 && ic <= 11) return ir === 3 ? 0.3 : 0; // niche
+    return 2 + (cell - 0.5) * 1.2 + (ir === 0 ? 0.7 : 0) + (noise2(S + 61, x / 2, y / 2) - 0.5) * 0.8;
+  }
+};
 const plaster = (S, x, y) => {
   let v = 2.6 + (fbm(S + 27, x / 9, y / 9, 3) - 0.5) * 1.6;
   const crack = Math.abs(fbm(S + 28, x / 14, y / 5, 2) - 0.5);
@@ -118,9 +149,9 @@ WMAT[WALL.PLASTER_C] = { r: 'plasterC', f: plaster };
 
 const quant = (v, n, x, y) => Math.max(0, Math.min(n - 1, Math.floor(v + 0.25 + bayer(x, y) * 0.5)));
 
-export function renderChunk(world, c, createCanvas) {
-  const W = WORLD_W * TS, H = CHUNK_H * TS;
-  const base = c * CHUNK_H, S = world.seed;
+export function renderChunk(world, cx, cy, createCanvas) {
+  const W = CELL_W * TS, H = CELL_H * TS;
+  const base = cy * CELL_H, X0 = cx * CELL_W, S = world.seed;
   const wallC = createCanvas(W, H), frontC = createCanvas(W, H);
   const wctx = wallC.getContext('2d'), fctx = frontC.getContext('2d');
   const wimg = wctx.createImageData(W, H), fimg = fctx.createImageData(W, H);
@@ -132,9 +163,10 @@ export function renderChunk(world, c, createCanvas) {
   const sol = (x, y) => isSolid(world.get(x, y));
   const hasWall = (x, y) => world.getWall(x, y) !== WALL.NONE;
 
-  for (let y = base; y < base + CHUNK_H; y++) {
-    const tyPx = (base + CHUNK_H - 1 - y) * TS;
-    for (let x = 0; x < WORLD_W; x++) {
+  for (let y = base; y < base + CELL_H; y++) {
+    const tyPx = (base + CELL_H - 1 - y) * TS;
+    for (let x = X0; x < X0 + CELL_W; x++) {
+      const lpx = (x - X0) * TS;
       const t = world.get(x, y), w = world.getWall(x, y);
       // ---------- wall layer ----------
       if (w !== WALL.NONE) {
@@ -147,7 +179,7 @@ export function renderChunk(world, c, createCanvas) {
           if ((eu && ly === 0 && rag) || (ed && ly === 7 && rag) || (el && lx === 0 && rag) || (er && lx === 7 && rag)) continue;
           let v = m.f(S, gx, gy);
           if ((eu && ly <= 1) || (ed && ly >= 6) || (el && lx <= 1) || (er && lx >= 6)) v -= 0.9;
-          put(wd, x * TS + lx, tyPx + ly, r[quant(v, r.length, gx, gy)]);
+          put(wd, lpx + lx, tyPx + ly, r[quant(v, r.length, gx, gy)]);
         }
       }
       // ---------- front layer ----------
@@ -193,7 +225,7 @@ export function renderChunk(world, c, createCanvas) {
               rgb = gr[quant(gv, gr.length, gx, gy)];
             }
           }
-          put(fd, x * TS + lx, tyPx + ly, rgb);
+          put(fd, lpx + lx, tyPx + ly, rgb);
         }
         // grass blades & tiny flowers into the air above
         if ((grass || moss) && !sol(x, y + 1)) {
@@ -201,12 +233,12 @@ export function renderChunk(world, c, createCanvas) {
             const gx = x * TS + lx, h = hash2(S + 44, gx, y);
             const bh = grass ? Math.floor(h * h * 5) : (h > 0.7 ? 1 : 0);
             const gr = grass ? RAMPS.grass : RAMPS.moss;
-            for (let k = 1; k <= bh; k++) put(fd, x * TS + lx, tyPx - k, gr[Math.min(gr.length - 1, 2 + (k & 1) + (k === bh ? 1 : 0))]);
+            for (let k = 1; k <= bh; k++) put(fd, lpx + lx, tyPx - k, gr[Math.min(gr.length - 1, 2 + (k & 1) + (k === bh ? 1 : 0))]);
             if (grass && h > 0.965) {
               const fc = FLOWER_COLORS[Math.floor(hash2(S + 45, gx, y) * FLOWER_COLORS.length)];
-              put(fd, x * TS + lx, tyPx - bh - 1, fc);
-              put(fd, x * TS + lx - 1, tyPx - bh, fc.map(v => v * 0.7));
-              put(fd, x * TS + lx + 1, tyPx - bh, fc.map(v => v * 0.7));
+              put(fd, lpx + lx, tyPx - bh - 1, fc);
+              put(fd, lpx + lx - 1, tyPx - bh, fc.map(v => v * 0.7));
+              put(fd, lpx + lx + 1, tyPx - bh, fc.map(v => v * 0.7));
             }
           }
         }
@@ -217,8 +249,10 @@ export function renderChunk(world, c, createCanvas) {
   fctx.putImageData(fimg, 0, 0);
 
   // facade decor drawn on the wall layer
-  const toPx = (x, y) => [x * TS, (base + CHUNK_H - 1 - y) * TS];
-  const mine = world.decor.filter(d => world.chunkOf(d.y) === c);
+  // decor overlapping this chunk is drawn translated; the canvas clips it, so props spanning
+  // a chunk border come out seamless
+  const toPx = (x, y) => [(x - X0) * TS, (base + CELL_H - 1 - y) * TS];
+  const mine = world.decor.filter(d => d.x >= X0 - 24 && d.x <= X0 + CELL_W + 4 && d.y >= base - 12 && d.y <= base + CELL_H + 12);
   for (const d of mine) if (d.kind === 'frame') drawFrame(wctx, d, toPx);
   for (const d of mine) {
     const [px, py] = toPx(d.x, d.y);
@@ -230,6 +264,9 @@ export function renderChunk(world, c, createCanvas) {
     else if (d.kind === 'broken') drawBroken(fctx, px, py, d);
     else if (d.kind === 'bracket') drawBracket(fctx, px, py, d);
     else if (d.kind === 'lamppost') drawLamppost(fctx, px, py);
+    else if (d.kind === 'pedestal') drawPedestal(fctx, px, py, d);
+    else if (d.kind === 'well') drawWell(fctx, px, py, d);
+    else if (d.kind === 'sealdoor') drawSealDoor(wctx, px, py, d);
   }
 
   // soft drop shadow of front tiles onto the walls (depth)
@@ -409,4 +446,44 @@ function drawLamppost(ctx, x, y) {
   // pole up to lantern at tile y+3 (3 tiles up)
   px(ctx, cx, y - 3 * TS + 6, iron[1], 2, 3 * TS); px(ctx, cx, y - 3 * TS + 6, iron[3], 1, 3 * TS);
   for (let k = 0; k < 3; k++) px(ctx, cx - 1, y - k * 7 - 2, iron[2], 4, 1);
+}
+
+// stone plinth with a brass rim under a Great lantern
+function drawPedestal(ctx, x, y, d) {
+  const S = RAMPS.stone, B = [200, 150, 70];
+  const w = d.w * TS + 4, x0 = x - 2, top = y - 6;
+  for (let j = 0; j < 6; j++) for (let i = (j < 2 ? 0 : 1); i < w - (j < 2 ? 0 : 1); i++) {
+    const v = j === 0 ? 5 : j === 1 ? 4 : (i + j) % 4 === 0 ? 2 : 3;
+    px(ctx, x0 + i, top + j, S[v]);
+  }
+  for (let i = 1; i < w - 1; i++) px(ctx, x0 + i, top + 1, B);
+}
+
+// stone rim around the well that leads down into the catacombs
+function drawWell(ctx, x, y, d) {
+  const S = RAMPS.stone, W = RAMPS.wood;
+  const w = d.w * TS, top = y - 6;
+  for (const [x0, x1] of [[0, 7], [w - 8, w - 1]]) for (let j = 0; j < 7; j++) for (let i = x0; i <= x1; i++) {
+    const v = j === 0 ? 5 : ((i >> 2) + (j >> 1)) % 2 ? 3 : 2;
+    px(ctx, x + i, top + j, S[v]);
+  }
+  // roof posts and a little gable over the hole
+  for (let j = 0; j < 22; j++) { px(ctx, x + 2, top - j, W[3]); px(ctx, x + w - 3, top - j, W[3]); px(ctx, x + 3, top - j, W[1]); }
+  for (let i = -3; i <= w + 2; i++) { const k = Math.abs(i - w / 2) / (w / 2 + 3); const yy = top - 22 - Math.round((1 - k) * 6); px(ctx, x + i, yy, RAMPS.roofC[5]); px(ctx, x + i, yy + 1, RAMPS.roofC[3]); }
+  for (let i = 4; i < w - 4; i++) px(ctx, x + i, top - 16, W[2]);
+  for (let j = 0; j < 9; j++) px(ctx, x + (w >> 1), top - 15 + j, [120, 110, 140]);
+}
+
+// a huge sealed door with a glowing rune: the way to the rooftops, closed for now
+function drawSealDoor(ctx, x, y, d) {
+  const h = d.h * TS, w = 6 * TS, top = y - h + TS;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const arch = j < w / 2 && Math.hypot(i - w / 2, j - w / 2) > w / 2;
+    if (arch) continue;
+    const plank = (i % 12 === 0) ? 1 : 2 + ((j >> 3) + (i >> 2)) % 2;
+    let c = RAMPS.wood[plank];
+    if (j % 16 === 8 || i === 0 || i === w - 1) c = [60, 50, 80];
+    px(ctx, x + i, top + j, c);
+  }
+  for (let k = -5; k <= 5; k++) { px(ctx, x + w / 2 + k, top + h / 2, [255, 120, 200]); px(ctx, x + w / 2, top + h / 2 + k, [255, 120, 200]); }
 }

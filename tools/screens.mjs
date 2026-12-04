@@ -1,27 +1,34 @@
-// Screenshots of every screen: node tools/screens.mjs outDir
+// Screenshots of every screen for review. Usage: node tools/screens.mjs outDir
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = process.argv[2] || 'shots';
 const port = 8000 + Math.floor(Math.random() * 900);
-const srv = spawn('python3', ['-m', 'http.server', String(port)], { cwd: new URL('..', import.meta.url).pathname, stdio: 'ignore' });
+const srv = spawn('python3', ['-m', 'http.server', String(port)], { cwd: root, stdio: 'ignore' });
 await new Promise(r => setTimeout(r, 600));
-const b = await chromium.launch(); const errors = [];
-try {
-  const page = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
-  page.on('pageerror', e => errors.push(String(e.stack || e)));
-  await page.goto(`http://localhost:${port}/index.html?seed=21`);
-  await page.evaluate(() => localStorage.setItem('fonar.best', '240'));
-  await page.reload(); await page.waitForTimeout(3500);
-  await page.screenshot({ path: `${out}/s1-zastavka.png` });
-  await page.mouse.click(195, 600); await page.waitForTimeout(400);
-  await page.mouse.move(195, 420); await page.mouse.down(); await page.waitForTimeout(2500); await page.mouse.up();
+const browser = await chromium.launch();
+const errors = [];
+const shot = async (name, query, setup, wait = 1800) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  page.on('pageerror', e => errors.push(name + ': ' + String(e.stack || e)));
+  await page.goto(`http://localhost:${port}/index.html?nosw&nosave&${query}`);
   await page.waitForTimeout(600);
-  await page.screenshot({ path: `${out}/s2-igra.png` });
-  await page.mouse.click(390 - 20, 26); await page.waitForTimeout(400);
-  await page.screenshot({ path: `${out}/s3-pauza.png` });
-  await page.mouse.click(195, 500); await page.waitForTimeout(300);
-  await page.evaluate(() => { const g = window.__fonar.game; g.lanternScore = 250; g.darkTile = -Math.floor(g.player.y / 8); });
-  await page.waitForTimeout(2200);
-  await page.screenshot({ path: `${out}/s4-konec.png` });
-} finally { console.log(errors.length ? 'ERRORS\n' + errors.join('\n') : 'no errors'); await b.close(); srv.kill(); }
+  if (setup) await page.evaluate(setup);
+  await page.waitForTimeout(wait);
+  await page.screenshot({ path: path.join(out, name + '.png') });
+  await page.close();
+};
+try {
+  await shot('1-title', '');
+  await shot('2-hub', 'play', () => { const F = window.__fonar; F.game.player.x += 40; });
+  await shot('3-dialogue', 'play', () => { const F = window.__fonar; F.game.say('intro'); F.game.dialogue.i = 3; F.mode = 'dialogue'; });
+  await shot('4-fight', 'room=cat-spitters&dash', () => { const F = window.__fonar; F.game.player.sparks = 37; }, 2500);
+  await shot('5-map', 'play', () => { const F = window.__fonar, g = F.game; for (const id of ['hub-street', 'hub-alley-w', 'hub-alley-e', 'hub-roofs', 'cat-shaft', 'cat-flooded', 'cat-crypt', 'cat-bones', 'cat-spitters']) g.visited.add(id); g.knownMap = true; g.room = g.world.byId['cat-bones']; F.mode = 'map'; });
+  await shot('6-shop', 'play', () => { const F = window.__fonar; F.game.player.sparks = 45; F.mode = 'shop'; });
+  await shot('7-boss', 'room=cat-boss&dash', () => { const F = window.__fonar; F.game.player.y += 60; }, 4500);
+  await shot('8-paused', 'play', () => { window.__fonar.mode = 'paused'; });
+  console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'ok');
+} finally { await browser.close(); srv.kill(); }

@@ -1,44 +1,65 @@
 // Frame composition: background -> walls -> front tiles -> sprites -> light -> glow -> particles.
 import { renderChunk, TS } from './tiles.js';
-import { WORLD_W, CHUNK_H } from './world.js';
+import { CELL_W, CELL_H } from './world.js';
 
-export const WORLD_PX_W = WORLD_W * TS;
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const mkCanvas = (w, h) => (typeof OffscreenCanvas !== 'undefined' && typeof document === 'undefined') ? new OffscreenCanvas(w, h) : mk(w, h);
 
+// Rendered chunk canvases, least-recently-used eviction, a per-frame build budget
+// (building a chunk is per-pixel work, so at most a couple per frame to avoid hitches).
 export class ChunkCache {
-  constructor(world) { this.world = world; this.map = new Map(); this.ver = -1; }
-  get(c) {
-    if (this.ver !== this.world.version) {
-      for (const k of [...this.map.keys()]) if (!this.world.chunks.has(k)) this.map.delete(k);
-      this.ver = this.world.version;
-    }
-    let e = this.map.get(c);
-    if (!e && this.world.chunks.has(c)) { e = renderChunk(this.world, c, mk); this.map.set(c, e); }
+  constructor(world, cap = 30, render = (w, cx, cy) => renderChunk(w, cx, cy, mkCanvas)) {
+    this.world = world; this.cap = cap; this.render = render;
+    this.map = new Map(); this.left = 1;
+  }
+  budget(n) { this.left = n; }
+  get size() { return this.map.size; }
+  get(cx, cy) {
+    const k = cx + ',' + cy;
+    let e = this.map.get(k);
+    if (e) { this.map.delete(k); this.map.set(k, e); return e; }
+    if (this.left <= 0) return null;
+    this.left--;
+    e = this.render(this.world, cx, cy);
+    this.map.set(k, e);
+    while (this.map.size > this.cap) this.map.delete(this.map.keys().next().value);
     return e;
   }
+  // re-render one chunk after tiles changed (planks broken, doors)
+  invalidateAt(x, y) { this.map.delete(Math.floor(x / CELL_W) + ',' + Math.floor(y / CELL_H)); }
   invalidate() { this.map.clear(); }
 }
 
-// Camera: cam.x/cam.y = world pixel coords of the screen's top-left. World pixel Y = -(tileY+1)*8 at tile top.
-export function visibleChunks(cam, viewH) {
-  const yTopTile = Math.floor(-cam.y / TS), yBotTile = Math.floor(-(cam.y + viewH) / TS);
+// Camera: cam.x/cam.y = world pixel coords of the screen's top-left. World pixel Y = -(tileY+1)*8 at a tile's top.
+export function visibleChunks(cam, viewW, viewH) {
+  const tx0 = Math.floor(cam.x / TS), tx1 = Math.floor((cam.x + viewW - 1) / TS);
+  const ty0 = Math.floor(-(cam.y + viewH) / TS), ty1 = Math.floor(-cam.y / TS);
   const out = [];
-  for (let c = Math.floor(yBotTile / CHUNK_H); c <= Math.floor(yTopTile / CHUNK_H); c++) out.push(c);
+  for (let cy = Math.floor(ty0 / CELL_H); cy <= Math.floor(ty1 / CELL_H); cy++)
+    for (let cx = Math.floor(tx0 / CELL_W); cx <= Math.floor(tx1 / CELL_W); cx++) out.push([cx, cy]);
   return out;
 }
 
-export function drawTiles(ctx, cache, cam, viewH, layer) {
-  for (const c of visibleChunks(cam, viewH)) {
-    const e = cache.get(c); if (!e) continue;
-    const top = -(c + 1) * CHUNK_H * TS;
-    ctx.drawImage(e[layer], Math.round(-cam.x), Math.round(top - cam.y));
+export function clampCamera(cam, world, view) {
+  const wpx = world.W * TS, top = -(world.yMin + world.H) * TS, bot = -world.yMin * TS;
+  cam.x = wpx <= view.w ? (wpx - view.w) / 2 : Math.max(0, Math.min(wpx - view.w, cam.x));
+  cam.y = Math.max(top, Math.min(bot - view.h, cam.y));
+  return cam;
+}
+
+export function drawTiles(ctx, cache, cam, view, layer) {
+  for (const [cx, cy] of visibleChunks(cam, view.w, view.h)) {
+    if (cx < 0 || cx * CELL_W >= cache.world.W) continue;
+    if (cy * CELL_H < cache.world.yMin || cy * CELL_H >= cache.world.yMin + cache.world.H) continue;
+    const e = cache.get(cx, cy); if (!e) continue;
+    ctx.drawImage(e[layer], Math.round(cx * CELL_W * TS - cam.x), Math.round(-(cy + 1) * CELL_H * TS - cam.y));
   }
 }
 
 // ---------------- lighting ----------------
 import { LightMap } from './light.js';
-import { isSolid, WALL } from './world.js';
-import { LANTERN_RGB, WINDOW_LIGHT, MUSHROOM_LIGHT, AMBIENT } from './palette.js';
+import { isSolid, WALL, TILE } from './world.js';
+import { LANTERN_RGB, WINDOW_LIGHT, MUSHROOM_LIGHT, AMBIENT, AMBIENT_DEEP } from './palette.js';
 
 export const MOON = [0.70, 0.62, 1.0];
 const MARGIN = 14;
@@ -55,52 +76,62 @@ export class Lighting {
   update(world, cam, viewW, viewH, t, extra = []) {
     // constant map height: a height that changed with the camera's sub-tile offset
     // used to reallocate the maps and drop the moon light for a frame (screen flicker)
-    const h = Math.ceil(viewH / TS) + 2 + 2 * MARGIN, w = WORLD_W;
+    const h = Math.ceil(viewH / TS) + 2 + 2 * MARGIN, w = Math.ceil(viewW / TS) + 2 + 2 * MARGIN;
     const top = Math.floor(-cam.y / TS) + MARGIN, bot = top - h + 1;
-    if (!this.map || this.map.h !== h) {
+    const left = Math.floor(cam.x / TS) - MARGIN, right = left + w - 1;
+    if (!this.map || this.map.h !== h || this.map.w !== w) {
       this.moonKey = null;
       this.map = new LightMap(w, h); this.pts = new LightMap(w, h);
       this.canvas.width = this.wash.width = w; this.canvas.height = this.wash.height = h;
       this.img = this.ctx.createImageData(w, h); this.wimg = this.wctx.createImageData(w, h);
     }
     const M = this.map, L = this.pts; L.clear([0, 0, 0]);
-    const moonKey = top + ':' + world.version;
+    const moonKey = top + ':' + left + ':' + world.version;
     const moonDirty = this.moonKey !== moonKey;
-    if (moonDirty) { this.moonKey = moonKey; M.clear(AMBIENT.map(v => v * 0.9)); }
-    this.top = top; this.vw = viewW; this.vh = viewH;
-    const glows = this.glows = [];
-    for (let row = 0; row < h; row++) {
-      const y = top - row;
-      for (let x = 0; x < w; x++) {
-        if (moonDirty && world.get(x, y) === 0 && world.getWall(x, y) === WALL.NONE) M.addSource(x, row, MOON);
+    if (moonDirty) {
+      this.moonKey = moonKey; M.clear(AMBIENT.map(v => v * 0.9));
+      // underground is much darker: only lanterns, mushrooms and the player light it
+      for (let row = 0; row < h; row++) if (top - row < 0) for (let col = 0; col < w; col++) {
+        const i = row * w + col; M.r[i] = AMBIENT_DEEP[0]; M.g[i] = AMBIENT_DEEP[1]; M.b[i] = AMBIENT_DEEP[2];
       }
     }
+    this.top = top; this.left = left; this.vw = viewW; this.vh = viewH;
+    const glows = this.glows = [];
+    if (moonDirty) for (let row = 0; row < h; row++) {
+      const y = top - row;
+      for (let col = 0; col < w; col++) {
+        const x = left + col;
+        if (y >= 0 && world.get(x, y) === 0 && world.getWall(x, y) === WALL.NONE) M.addSource(col, row, MOON);
+      }
+    }
+    const inWin = (x, y) => y <= top && y >= bot && x >= left && x <= right;
     for (const l of world.lanterns) {
-      if (l.y > top || l.y < bot) continue;
-      if (!l.lit) continue;
+      if (!inWin(l.x, l.y) || !l.lit) continue;
       const f = 0.92 + 0.08 * Math.sin(t * 13 + l.t * 7) * Math.sin(t * 5.3 + l.t);
-      L.addSource(l.x, top - l.y, n255(LANTERN_RGB[l.color], f));
-      glows.push({ x: l.x * TS + 4, y: -(l.y + 1) * TS + 3, rgb: n255(LANTERN_RGB[l.color], f), r: 22 });
+      const k = l.great ? 1.15 : 1;
+      L.addSource(l.x - left, top - l.y, n255(LANTERN_RGB[l.color], f * k));
+      if (l.great) { L.addSource(l.x - left, top - l.y + 1, n255(LANTERN_RGB[l.color], f)); L.addSource(l.x - left, top - l.y - 1, n255(LANTERN_RGB[l.color], f)); }
+      glows.push({ x: l.x * TS + 4, y: -(l.y + 1) * TS + 3, rgb: n255(LANTERN_RGB[l.color], f), r: l.great ? 34 : 22 });
     }
     for (const d of world.decor) {
-      if (d.y > top || d.y < bot) continue;
+      if (!inWin(d.x, d.y)) continue;
       if (d.kind === 'window' && d.lit) {
         const c = n255(WINDOW_LIGHT[d.hue], 0.72);
-        L.addSource(d.x, top - d.y, c); L.addSource(d.x + 1, top - d.y - 1, c);
+        L.addSource(d.x - left, top - d.y, c); L.addSource(d.x + 1 - left, top - d.y - 1, c);
         glows.push({ x: d.x * TS + 8, y: -(d.y + 1) * TS - 1, rgb: n255(WINDOW_LIGHT[d.hue], 0.5), r: 14 });
       } else if (d.kind === 'mushroom' || d.kind === 'crystal') {
         const pulse = 0.75 + 0.25 * Math.sin(t * 2 + d.v * 20);
         const c = n255(MUSHROOM_LIGHT[d.hue], 0.7 * pulse);
-        L.addSource(d.x, top - d.y, c);
+        L.addSource(d.x - left, top - d.y, c);
         glows.push({ x: d.x * TS + 4, y: -(d.y + 1) * TS + 5, rgb: c, r: 9 });
       }
     }
     for (const e of extra) {
       const tx = Math.floor(e.x / TS), ty = Math.floor(-e.y / TS);
-      if (!e.noMap) L.addSource(tx, top - ty, e.rgb);
-      glows.push(e);
+      if (!e.noMap) L.addSource(tx - left, top - ty, e.rgb);
+      if (!e.noGlow) glows.push(e);
     }
-    const solid = (x, row) => isSolid(world.get(x, top - row));
+    const solid = (col, row) => isSolid(world.get(left + col, top - row));
     if (moonDirty) M.propagate(solid);
     L.propagate(solid, 1);
     // upload: total = moon*0.8 + points; wash = points only
@@ -118,7 +149,7 @@ export class Lighting {
   // smooth: moving lights [{x,y,rgb,r}] drawn as soft gradients at pixel precision
   // (putting them in the tile map made the light jump a whole tile at a time).
   apply(sceneCtx, cam, maskCanvas, smooth = []) {
-    const x = Math.round(-cam.x), y = Math.round(-(this.top + 1) * TS - cam.y);
+    const x = Math.round(this.left * TS - cam.x), y = Math.round(-(this.top + 1) * TS - cam.y);
     const W = this.canvas.width * TS, H = this.canvas.height * TS;
     const vw = sceneCtx.canvas.width, vh = sceneCtx.canvas.height;
     if (!this.lb || this.lb.width !== vw || this.lb.height !== vh) { this.lb = mk(vw, vh); this.lbc = this.lb.getContext('2d'); }

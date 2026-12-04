@@ -1,63 +1,69 @@
-// Simulated play session: node tools/playtest.mjs [seconds] [cpuThrottle] [seed]
+// Bot playtest: flies the flame room to room along BFS paths for N seconds, reports errors and fps.
+// Usage: node tools/playtest.mjs [seconds] [shotsDir]
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const [secs = '30', thr = '4', seed = '5'] = process.argv.slice(2);
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const [secs = '60', shots = ''] = process.argv.slice(2);
 const port = 8000 + Math.floor(Math.random() * 900);
-const srv = spawn('python3', ['-m', 'http.server', String(port)], { cwd: new URL('..', import.meta.url).pathname, stdio: 'ignore' });
+const srv = spawn('python3', ['-m', 'http.server', String(port)], { cwd: root, stdio: 'ignore' });
 await new Promise(r => setTimeout(r, 600));
 const browser = await chromium.launch();
-const errors = [];
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+  const errors = [];
   page.on('pageerror', e => errors.push(String(e.stack || e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: +thr });
-  await page.goto(`http://localhost:${port}/index.html?seed=${seed}`);
-  await page.waitForTimeout(1000);
-  await page.screenshot({ path: 'shots/p0-title.png' });
-  await page.mouse.click(195, 500); // start
-  await page.evaluate(() => { window.__frames = 0; const f = () => { window.__frames++; requestAnimationFrame(f); }; requestAnimationFrame(f); });
-  const t0 = Date.now();
-  let shot = 1;
-  await page.mouse.move(195, 300); await page.mouse.down();
+  await page.goto(`http://localhost:${port}/index.html?nosw&nosave&play&dash`);
+  await page.waitForTimeout(800);
+  await page.evaluate(() => {
+    const F = window.__fonar, TS = 8;
+    const order = ['hub-street', 'hub-alley-w', 'cat-shaft', 'cat-flooded', 'cat-grotto', 'cat-crypt', 'cat-bones', 'cat-spitters', 'cat-secret1', 'cat-tunnels', 'cat-secret2', 'cat-deep', 'cat-preboss', 'cat-dead', 'cat-boss', 'hub-roofs', 'roofs-gate'];
+    const st = window.__bot = { i: 0, visited: [], frames: 0, path: null, repath: 0 };
+    const pass = (w, x, y) => { const t = w.get(x, y); return t === 0 || t === 9 || t === 10; };
+    const clear = (w, x, y) => pass(w, x, y) && pass(w, x + 1, y) && pass(w, x - 1, y) && pass(w, x, y + 1) && pass(w, x, y - 1);
+    function bfs(w, sx, sy, room, ok = clear) {
+      const key = (x, y) => (y - w.yMin) * w.W + x, prev = new Map([[key(sx, sy), -1]]), q = [[sx, sy]];
+      while (q.length) {
+        const [x, y] = q.shift();
+        if (x >= room.x0 + 3 && x <= room.x1 - 3 && y >= room.y0 + 3 && y <= room.y1 - 3) {
+          const out = []; let k = key(x, y);
+          while (k !== -1) { out.push([k % w.W, Math.floor(k / w.W) + w.yMin]); k = prev.get(k); }
+          return out.reverse();
+        }
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy, k = key(nx, ny);
+          if (prev.has(k) || !ok(w, nx, ny)) continue;
+          prev.set(k, key(x, y)); q.push([nx, ny]);
+        }
+      }
+      return null;
+    }
+    (function loop() { st.frames++; requestAnimationFrame(loop); })();
+    setInterval(() => {
+      const g = F.game; if (!g) return;
+      if (F.mode !== 'play') { F.act(F.mode === 'map' || F.mode === 'shop' ? 'close' : F.mode === 'paused' ? 'resume' : 'advance'); return; }
+      g.player.hp = g.player.maxHp; // the bot tours; it does not fight for its life
+      const p = g.player, tx = Math.floor(p.x / TS), ty = -Math.floor(p.y / TS) - 1;
+      const room = g.world.byId[order[st.i % order.length]];
+      if (g.room && g.room.id === room.id && tx > room.x0 + 2 && tx < room.x1 - 2) { st.visited.push(room.id); st.i++; st.path = null; return; }
+      if (!st.path || --st.repath <= 0) { st.path = bfs(g.world, tx, ty, room) || bfs(g.world, tx, ty, room, pass); st.repath = 20; if (!st.path) { st.i++; return; } }
+      let k = 0; for (let j = 0; j < st.path.length; j++) if (Math.abs(st.path[j][0] - tx) + Math.abs(st.path[j][1] - ty) < 2) k = j;
+      const [wx, wy] = st.path[Math.min(st.path.length - 1, k + 3)];
+      const sx = wx * TS + 4 - F.cam.x, sy = -(wy + 1) * TS + 4 - F.cam.y;
+      F.touch.down(sx, sy, 0); // hold the finger at the waypoint
+      const plank = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => g.world.get(tx + dx * 2, ty + dy * 2) === 10);
+      if (plank && Math.random() < 0.3) g.player.dash(wx * TS - p.x, -(wy + 1) * TS - p.y);
+    }, 100);
+  });
+  const t0 = Date.now(); let lastShot = 0, n = 0;
   while (Date.now() - t0 < +secs * 1000) {
-    // steer toward nearest unlit lantern above, else upward with zig-zag
-    const tgt = await page.evaluate(() => {
-      const g = window.__fonar.game, c = window.__fonar.cam; if (!g || g.state !== 'play') return null;
-      const p = g.player; let best = null, bd = 1e9;
-      for (const l of g.world.lanterns) { if (l.lit) continue; const lx = l.x * 8 + 4, ly = -(l.y + 1) * 8 + 4; const d = Math.hypot(lx - p.x, ly - p.y); if (ly < p.y + 20 && d < bd && d < 160) { bd = d; best = [lx, ly]; } }
-      const [wx, wy] = best || [p.x + Math.sin(Date.now() / 700) * 50, p.y - 80];
-      const cv = document.getElementById('screen').getBoundingClientRect(), vw = cv.width, scale = vw / (document.getElementById('screen').width / (window.devicePixelRatio || 1)) ;
-      return [(wx - c.x) / (document.getElementById('screen').width / 3 / 1) , (wy - c.y)];
-    });
-    const st = await page.evaluate(() => { const g = window.__fonar.game; const c = window.__fonar.cam; if (!g) return null; return { mode: window.__fonar.mode, px: g.player.x - c.x, py: g.player.y - c.y, score: g.score, h: g.height, lit: g.world.lanterns.filter(l => l.lit).length }; });
-    if (!st || st.mode !== 'play') break;
-    // convert buffer px to css px: buffer width = canvas.width/scale
-    const conv = await page.evaluate(() => { const s = document.getElementById('screen'); const r = s.getBoundingClientRect(); const bw = s.width / (s.width / r.width) ; return r.width; });
-    const tg = await page.evaluate(() => {
-      const g = window.__fonar.game, c = window.__fonar.cam, s = document.getElementById('screen'), r = s.getBoundingClientRect();
-      const bufW = r.width / (r.width) ; // placeholder
-      const p = g.player; let best = null, bd = 1e9;
-      for (const l of g.world.lanterns) { if (l.lit) continue; const lx = l.x * 8 + 4, ly = -(l.y + 1) * 8 + 4; const d = Math.hypot(lx - p.x, ly - p.y); if (ly < p.y + 20 && d < bd && d < 160) { bd = d; best = [lx, ly]; } }
-      const [wx, wy] = best || [p.x + Math.sin(Date.now() / 700) * 50, p.y - 80];
-      const viewW = s.width / Math.round(s.width / 270 / 1) ;
-      return [wx - c.x, wy - c.y];
-    });
-    const k = await page.evaluate(() => { const s = document.getElementById('screen'); return s.getBoundingClientRect().width / (s.width / Math.max(1, Math.round(s.width / 270))); });
-    await page.mouse.move(tg[0] * k, tg[1] * k);
-    await page.waitForTimeout(120);
-    if (Date.now() - t0 > shot * 8000) { await page.screenshot({ path: `shots/p${shot}.png` }); console.log('state', JSON.stringify(st)); shot++; }
+    await page.waitForTimeout(1000);
+    if (shots && Date.now() - lastShot > 8000) { lastShot = Date.now(); await page.screenshot({ path: path.join(shots, `bot-${n++}.png`) }); }
   }
-  const frames = await page.evaluate(() => window.__frames);
-  const el = (Date.now() - t0) / 1000;
-  const final = await page.evaluate(() => { const g = window.__fonar.game; return { mode: window.__fonar.mode, score: g.score, h: g.maxHeight, dark: g.darkTile.toFixed(1), chunks: g.world.chunks.size, lanterns: g.world.lanterns.length, decor: g.world.decor.length }; });
-  await page.mouse.up();
-  await page.waitForTimeout(1500);
-  await page.screenshot({ path: 'shots/p-end.png' });
-  console.log('fps', (frames / el).toFixed(1), 'final', JSON.stringify(final));
-} finally {
-  console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'no errors');
-  await browser.close(); srv.kill();
-}
+  const r = await page.evaluate(() => ({ frames: window.__bot.frames, visited: window.__bot.visited, room: window.__fonar.game.room && window.__fonar.game.room.id, sparks: window.__fonar.game.player.sparks }));
+  console.log(`fps ${(r.frames / +secs).toFixed(1)}; rooms ${r.visited.length}: ${r.visited.join(' ')}; now in ${r.room}; sparks ${r.sparks}`);
+  if (errors.length) { console.log('ERRORS:\n' + [...new Set(errors)].join('\n')); process.exitCode = 1; }
+} finally { await browser.close(); srv.kill(); }

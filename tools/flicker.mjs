@@ -8,7 +8,7 @@ await new Promise(r => setTimeout(r, 600));
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
-  await page.goto(`http://localhost:${port}/index.html?seed=5&scene=play&nosw`);
+  await page.goto(`http://localhost:${port}/index.html?scene=shot&room=cat-flooded&nosw`);
   await page.waitForTimeout(800);
   await page.mouse.move(195, 200); await page.mouse.down();
   const res = await page.evaluate(() => new Promise(done => {

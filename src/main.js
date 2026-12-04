@@ -1,26 +1,26 @@
+// Entry point: screens, input, camera, events -> sound/particles, and the frame loop.
 import { computeView } from './view.js';
-import { World } from './world.js';
-import { WORLD_PX_W } from './render.js';
+import { clampCamera } from './render.js';
 import { TS } from './tiles.js';
+import { CELL_W, CELL_H } from './world.js';
 import { SceneRenderer } from './scene.js';
 import { Game } from './game.js';
+import { parseSave, localStore } from './save.js';
 import { LANTERN_RGB } from './palette.js';
+import { ZONE_NAMES } from './map.js';
+import { TouchInput } from './input.js';
 import { UI } from './ui.js';
 import { Sound } from './audio.js';
+import { drawEnemyBase, drawEnemyEmit, drawShots, drawPickups, combatLights, drawBossBase, drawBossEmit, bossLights } from './enemy-art.js';
+import { drawLamplighter, drawItem, itemLight, drawBundle } from './actors-art.js';
 
+const SEED = 1;
 const screen = document.getElementById('screen');
 const sctx = screen.getContext('2d');
 const buf = document.createElement('canvas');
 const ctx = buf.getContext('2d');
 const params = new URLSearchParams(location.search);
-const fixedSeed = params.has('seed') ? Number(params.get('seed')) : null;
-const sceneParam = params.get('scene'); // 'shot' | 'play' | null
-const newSeed = () => fixedSeed ?? Math.floor(Math.random() * 1e9);
-
-const storage = {
-  get: () => { try { return Number(localStorage.getItem('fonar.best') || 0); } catch { return 0; } },
-  set: (v) => { try { localStorage.setItem('fonar.best', String(v)); } catch { } },
-};
+const store = params.has('nosave') ? { load: () => null, save() { }, clear() { } } : localStore;
 
 const safeProbe = document.createElement('div');
 safeProbe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
@@ -32,7 +32,6 @@ function resize() {
   screen.width = view.w * view.scale; screen.height = view.h * view.scale;
   screen.style.width = (screen.width / view.dpr) + 'px';
   screen.style.height = (screen.height / view.dpr) + 'px';
-  // safe-area insets in buffer pixels
   const cs = getComputedStyle(safeProbe);
   view.safeTop = Math.ceil((parseFloat(cs.paddingTop) || 0) * view.dpr / view.scale);
   view.safeBot = Math.ceil((parseFloat(cs.paddingBottom) || 0) * view.dpr / view.scale);
@@ -40,68 +39,97 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-const sound = new Sound(storage);
+const sound = new Sound();
 const ui = new UI();
+const touch = new TouchInput();
 const cam = { x: 0, y: 0 };
-let mode = 'title';
-let bestCached = storage.get();
-let game = null, world = null, renderer = null, t = 0, overTime = 0;
+let mode = 'title', game = null, renderer = null, t = 0;
+let confirm = false, banner = null, toast = null, shopMsg = null, flash = 0, shake = 0, deathFade = 0;
+let canContinue = false;
 
-function setupTitle() {
-  bestCached = storage.get();
-  world = new World(newSeed());
-  world.ensure(200);
-  renderer = new SceneRenderer(world);
-  game = null;
-  mode = 'title';
+function load(fresh) {
+  const data = fresh ? null : parseSave(store.load());
+  canContinue = !!data;
+  game = new Game(SEED, store, data);
+  renderer = new SceneRenderer(game.world);
+  wire();
+  centerCam(true);
 }
 
-function startGame() {
-  game = new Game(newSeed(), storage);
-  powerT = 0; hint = null;
-  world = game.world;
-  renderer = new SceneRenderer(world);
-  mode = 'play';
-  cam.y = game.player.y - view.h * 0.6;
-  game.onLight = (l) => {
-    const c = LANTERN_RGB[l.color];
-    renderer.ps.emit('burst', l.x * TS + 4, -(l.y + 1) * TS + 4, 26, { c });
-    renderer.flash = { x: l.x * TS + 4, y: -(l.y + 1) * TS + 4, c, t: 0 };
-    sound.light();
-  };
-  game.onWind = () => sound.wind();
-  game.onOver = () => { mode = 'over'; overTime = 0; sound.over(); };
-  sound.startAmbient();
+function wire() {
+  const c = game.combat, ps = () => renderer.ps;
+  let lastShot = 0;
+  c.onFire = () => { if (t - lastShot > 0.12) { lastShot = t; sound.play('shot'); } };
+  c.onHit = (e) => { sound.play('hit'); ps().emit('spark', e.x, e.y, 3, { c: [255, 200, 120] }); };
+  c.onKill = (e) => { sound.play('kill'); ps().emit('darkspark', e.x, e.y, 18); ps().emit('burst', e.x, e.y, 10, { c: [190, 120, 255] }); };
+  c.onPickup = (k) => { sound.play('pickup'); ps().emit('spark', game.player.x, game.player.y, 2, { c: k === 'heal' ? [255, 120, 140] : [255, 220, 120] }); };
+}
+
+function startPlay() {
+  mode = 'play'; confirm = false;
+  sound.zone(game.world.roomAt(...tileAt(game.player)).zone);
+  const r = game.room || game.world.roomAt(...tileAt(game.player));
+  banner = { text: ZONE_NAMES[r.zone], sub: r.name, t: 0 };
+}
+
+const tileAt = (p) => [Math.floor(p.x / TS), -Math.floor(p.y / TS) - 1];
+
+function centerCam(snap) {
+  const p = game.player;
+  const tx = p.x - view.w / 2, ty = p.y - view.h * 0.55;
+  if (snap) { cam.x = tx; cam.y = ty; } else { cam.x += (tx - cam.x) * 0.12; cam.y += (ty - cam.y) * 0.12; }
+  clampCamera(cam, game.world, view);
 }
 
 // ---------- input ----------
-let pointerId = null, pointerScreen = null;
 const toBuf = (e) => {
   const r = screen.getBoundingClientRect();
   return [(e.clientX - r.left) / r.width * view.w, (e.clientY - r.top) / r.height * view.h];
 };
+let pointerId = null, tapQueued = null;
+function act(a) {
+  if (!a) return false;
+  sound.play('ui');
+  switch (a) {
+    case 'pause': mode = 'paused'; break;
+    case 'map': mode = 'map'; break;
+    case 'sound': sound.toggle(); break;
+    case 'resume': mode = 'play'; break;
+    case 'close': mode = 'play'; break;
+    case 'menu': load(false); mode = 'title'; sound.bossMusic(false); break;
+    case 'continue': startPlay(); break;
+    case 'new': if (canContinue) confirm = true; else { store.clear(); load(true); startPlay(); } break;
+    case 'confirm-cancel': confirm = false; break;
+    case 'new-confirmed': store.clear(); load(true); startPlay(); break;
+    case 'advance': game.advanceDialogue(); if (!game.dialogue) mode = 'play'; else sound.play('talk'); break;
+    default:
+      if (a.startsWith('buy-')) {
+        const ok = game.buy(a.slice(4));
+        shopMsg = { text: ok ? 'СПАСИБО, ОГОНЁК!' : 'НЕ ХВАТАЕТ ИСКР', ok, t: 0 };
+        sound.play(ok ? 'buy' : 'deny');
+        if (ok && game.dialogue) mode = 'dialogue';
+      }
+  }
+  return true;
+}
 screen.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   sound.unlock();
   const [bx, by] = toBuf(e);
-  const hit = ui.hit(bx, by, mode, view);
-  if (hit === 'pause') { mode = 'paused'; return; }
-  if (hit === 'sound') { sound.toggle(); return; }
-  if (mode === 'title') { startGame(); return; }
-  if (mode === 'paused') { mode = 'play'; last = performance.now(); return; }
-  if (mode === 'over') { if (overTime > 0.8) startGame(); return; }
-  if (mode === 'play' && pointerId === null) {
-    pointerId = e.pointerId; pointerScreen = [bx, by];
-  }
+  if (mode !== 'play') { act(ui.hit(bx, by, mode, view, { confirm })); return; }
+  if (act(ui.hit(bx, by, mode, view))) return;
+  if (pointerId === null) { pointerId = e.pointerId; touch.down(bx, by, performance.now() / 1000); }
 });
 screen.addEventListener('pointermove', (e) => {
-  if (e.pointerId !== pointerId || mode !== 'play') return;
-  pointerScreen = toBuf(e);
+  if (e.pointerId !== pointerId) return;
+  const [bx, by] = toBuf(e); touch.move(bx, by, performance.now() / 1000);
 });
 const release = (e) => {
   if (e.pointerId !== pointerId) return;
-  pointerId = null; pointerScreen = null;
-  if (game) game.input(0, 0, false);
+  pointerId = null;
+  const [bx, by] = toBuf(e);
+  const r = touch.up(bx, by, performance.now() / 1000);
+  if (r && r.tap && mode === 'play') tapQueued = { x: r.tap.x + cam.x, y: r.tap.y + cam.y };
 };
 screen.addEventListener('pointerup', release);
 screen.addEventListener('pointercancel', release);
@@ -110,95 +138,136 @@ document.addEventListener('visibilitychange', () => {
   else sound.resume();
 });
 
-// ---------- tutorial ----------
-let tutDone = false; try { tutDone = localStorage.getItem('fonar.tut') === '1'; } catch { }
-let hint = null, powerT = 0;
-function nearestLantern() {
-  const p = game.player; let best = null, bd = 1e9;
-  for (const l of world.lanterns) {
-    if (l.lit) continue;
-    const lx = l.x * TS + 4, ly = -(l.y + 1) * TS + 4;
-    if (ly > p.y + 24 || ly > game.darkY - 8) continue; // only ahead / reachable
-    const d = Math.hypot(lx - p.x, (ly - p.y) * 0.8);
-    if (d < bd) { bd = d; best = [lx - cam.x, ly - cam.y]; }
+// ---------- game events -> feedback ----------
+const wpx = (o) => ({ x: o.x * TS + 4, y: -(o.y + 1) * TS + 4 });
+function handleEvents() {
+  const ps = renderer.ps;
+  for (const e of game.events) {
+    switch (e.type) {
+      case 'light': {
+        const p = wpx(e), c = e.great ? [255, 220, 130] : LANTERN_RGB[e.color];
+        ps.emit('burst', p.x, p.y, e.great ? 50 : 26, { c });
+        if (e.great) { sound.play('great'); flash = 0.5; } else sound.light();
+        break;
+      }
+      case 'rest': toast = { text: 'ПЛАМЯ ВОССТАНОВЛЕНО', t: 0 }; ps.emit('ember', game.player.x, game.player.y, 16, { c: [255, 210, 120] }); break;
+      case 'death':
+        sound.over(); deathFade = 1; flash = 0;
+        ps.emit('darkspark', e.x, e.y, 30);
+        if (!game.seen.has('death') && game.bundle) { game.seen.add('death'); game.say('death'); }
+        centerCam(true);
+        break;
+      case 'bundle': sound.play('shard'); toast = { text: '+' + e.amount + ' ИСКР ВОЗВРАЩЕНО', t: 0 }; ps.emit('burst', game.player.x, game.player.y, 30, { c: [255, 200, 90] }); break;
+      case 'item': sound.play('shard'); ps.emit('burst', e.x, e.y, 40, { c: [255, 150, 60] }); flash = 0.3; break;
+      case 'shard': if (e.n % 4 === 0) sound.play('ability'); break;
+      case 'room': break;
+      case 'zone': banner = { text: ZONE_NAMES[e.zone], sub: (game.room && game.room.zone === e.zone) ? game.room.name : '', t: 0 }; sound.zone(e.zone); break;
+      case 'boss':
+        if (e.what === 'roar') { sound.play('roar'); sound.bossMusic(true); shake = 0.6; banner = { text: 'ПАУЧИХА-ТЕНЬ', sub: 'ХОЗЯЙКА КАТАКОМБ', t: 0 }; }
+        else if (e.what === 'slam') { sound.play('slam'); shake = 0.35; }
+        else if (e.what === 'tell') sound.play('tell');
+        else if (e.what === 'attack' && e.name === 'web') sound.play('web');
+        else if (e.what === 'defeat') { sound.play('defeat'); sound.bossMusic(false); shake = 0.8; flash = 0.8; ps.emit('darkspark', game.player.x, game.player.y - 30, 60); }
+        break;
+      case 'ability': sound.play('ability'); break;
+      case 'break': sound.play('break'); { const p = wpx(e); ps.emit('burst', p.x, p.y, 8, { c: [170, 110, 60] }); } shake = Math.max(shake, 0.12); break;
+      case 'dash': sound.play('dash'); break;
+      case 'hurt': sound.play('hurt'); shake = Math.max(shake, 0.25); break;
+      case 'buy': break;
+    }
+    if (e.type === 'dialogue' || (game.dialogue && mode === 'play')) mode = 'dialogue';
+    if (e.type === 'shop' && mode === 'play') { mode = 'shop'; shopMsg = null; }
   }
-  return best;
+  game.events.length = 0;
+  // tiles changed (planks, boss doors): re-render their chunks
+  const d = game.world.dirty;
+  if (d.length) {
+    const keys = new Set();
+    for (let i = 0; i < d.length; i += 2) for (const ox of [-1, 1]) for (const oy of [-1, 1]) keys.add(Math.floor((d[i] + ox) / CELL_W) + ',' + Math.floor((d[i + 1] + oy) / CELL_H));
+    for (const k of keys) { const [cx, cy] = k.split(',').map(Number); renderer.cache.invalidateAt(cx * CELL_W, cy * CELL_H); }
+    d.length = 0;
+  }
 }
-function computeHint() {
-  if (!game.started) return { key: tutDone ? 'go' : 'touch' };
-  if (!tutDone) {
-    if (game.lanternScore === 0) return { key: game.time > 1 ? 'lantern' : null, arrow: nearestLantern() };
-    if (powerT === 0) powerT = game.time;
-    if (game.time - powerT < 4) return { key: 'power' };
-    tutDone = true; try { localStorage.setItem('fonar.tut', '1'); } catch { }
+
+// ---------- drawing ----------
+function sceneState(playing) {
+  const g = game, live = g.enemies.filter(e => e.alive && Math.abs(e.x - cam.x - view.w / 2) < view.w && Math.abs(e.y - cam.y - view.h / 2) < view.h);
+  const n = g.world.npcs[0], items = g.items;
+  const lights = [...combatLights(g.combat, live), ...bossLights(g.boss), ...items.map(itemLight)];
+  const nl = wpx(n); lights.push({ x: nl.x + 4, y: nl.y - 12, rgb: [0.9, 0.6, 0.3], r: 16 });
+  const ar = g.world.byId['cat-boss'];
+  if (g.room === ar) { // the spider's lair: violet web-glow while she lives, warm once the lantern burns
+    const c = g.boss ? [0.4, 0.17, 0.55] : [0.6, 0.42, 0.26];
+    for (let y = ar.y0 + 6; y < ar.y1; y += 12) for (let x = ar.x0 + 6; x < ar.x1; x += 12)
+      lights.push({ x: x * TS + 4, y: -(y + 1) * TS + 4, rgb: c, noGlow: true });
+    if (g.boss && g.boss.alive) lights.push({ x: g.boss.x, y: g.boss.y, rgb: [0.7, 0.3, 0.6], r: 48 });
   }
-  return game.energy < 0.35 ? { arrow: nearestLantern() } : null;
+  if (g.bundle) lights.push({ x: g.bundle.x, y: g.bundle.y, rgb: [0.8, 0.5, 0.2], r: 14 });
+  const p = g.player;
+  const hide = p.inv > 0 && !p.dashing && Math.floor(t * 20) % 2 === 0;
+  return {
+    player: hide ? null : { x: p.x, y: p.y },
+    lights,
+    drawBase: (c, cm, tt) => {
+      drawLamplighter(c, n, cm, tt, true);
+      for (const e of live) drawEnemyBase(c, e, cm, tt);
+      if (g.boss && g.boss.alive) drawBossBase(c, g.boss, cm, tt);
+    },
+    drawEmit: (c, cm, tt) => {
+      drawLamplighter(c, n, cm, tt, false);
+      for (const e of live) drawEnemyEmit(c, e, cm, tt);
+      if (g.boss && g.boss.alive) drawBossEmit(c, g.boss, cm, tt);
+      for (const it of items) drawItem(c, it, cm, tt);
+      if (g.bundle) drawBundle(c, g.bundle, cm, tt);
+      drawShots(c, g.combat, cm, tt);
+      drawPickups(c, g.combat, cm, tt);
+    },
+  };
 }
 
 // ---------- loop ----------
 let last = performance.now();
 function frame(now) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; t += dt;
-  cam.x = Math.floor((WORLD_PX_W - view.w) / 2);
-  let state;
+  if (banner) banner.t += dt; if (toast) toast.t += dt; if (shopMsg) shopMsg.t += dt;
+  flash = Math.max(0, flash - dt); shake = Math.max(0, shake - dt); deathFade = Math.max(0, deathFade - dt * 0.8);
 
-  if (sceneParam === 'shot') {
-    const startY = Number(params.get('y') ?? 0);
-    cam.y = -(startY * TS) - view.h + 40;
-    world.ensure(startY + Math.ceil(view.h / TS) + 4);
-    const dark = params.get('dark');
-    state = {
-      player: { x: cam.x + view.w * 0.5 + Math.sin(t) * 20, y: cam.y + view.h * 0.55 + Math.sin(t * 1.3) * 8 },
-      darkY: dark == null ? null : cam.y + view.h - Number(dark),
-    };
+  if (mode === 'play') {
+    const pt = touch.point;
+    const input = { target: pt ? { x: pt.x + cam.x, y: pt.y + cam.y } : null, tap: tapQueued };
+    tapQueued = null;
+    game.update(dt, input);
+    if (game.player.dashing) renderer.ps.emit('trail', game.player.x, game.player.y, 3, { c: [255, 230, 160] });
+    handleEvents();
+    centerCam(false);
   } else if (mode === 'title') {
-    // slow demo flight up the canyon
-    cam.y = -t * 14 - view.h + 30;
-    world.ensure(Math.floor(-cam.y / TS) + 60);
-    state = { player: { x: cam.x + view.w * 0.5 + Math.sin(t * 0.7) * 30, y: cam.y + view.h * 0.62 + Math.sin(t * 1.1) * 10 }, darkY: cam.y + view.h + 6, wind: Math.sin(t * 0.3) * 0.3 };
-  } else {
-    if (mode === 'play') {
-      // keep the touch target glued to the finger while the camera scrolls
-      if (pointerScreen) game.input(cam.x + pointerScreen[0], cam.y + pointerScreen[1], true);
-      game.update(dt);
-    }
-    if (mode === 'over') overTime += dt;
-    const p = game.player;
-    const targetY = Math.min(p.y - view.h * 0.58, game.darkY - view.h + 46);
-    cam.y += (targetY - cam.y) * Math.min(1, dt * 4);
-    const [, pty] = [0, Math.floor(-p.y / TS)];
-    state = { player: mode === 'over' ? null : p, darkY: game.darkY, wind: game.windAt(pty), energy: game.energy };
-    hint = mode === 'play' ? computeHint() : null;
-    for (const w of game.winds) {
-      if (Math.random() < dt * 30) renderer.ps.emit('wind', w.x - w.dir * Math.random() * 60, -(w.y + 1) * TS + (Math.random() - 0.5) * w.half * 2 * TS, 1, { override: { vx: w.dir * (150 + Math.random() * 80) } });
-    }
-    if (mode === 'over' && overTime < dt * 1.5) renderer.ps.emit('burst', p.x, p.y, 40, { c: [255, 200, 110] });
+    const p = game.player; // the flame idles in the square while the menu is open
+    p.y += Math.sin(t * 1.6) * 0.15;
+    centerCam(false);
   }
 
-  renderer.render(ctx, cam, view, t, dt, state);
-  if (renderer.flash) {
-    const f = renderer.flash; f.t += dt;
-    if (f.t > 0.35) renderer.flash = null;
-    else {
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.5 * (1 - f.t / 0.35);
-      const r = 10 + f.t * 120;
-      ctx.strokeStyle = `rgb(${f.c})`; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(Math.round(f.x - cam.x), Math.round(f.y - cam.y), r, 0, 6.29); ctx.stroke();
-      ctx.restore();
-    }
-  }
-  if (sceneParam !== 'shot') ui.draw(ctx, mode, view, t, { game, hint, best: game ? game.best : bestCached, muted: sound.muted, overTime });
+  const view2 = view;
+  const sc = { x: cam.x + (shake > 0 ? (Math.random() - 0.5) * 6 * shake : 0), y: cam.y + (shake > 0 ? (Math.random() - 0.5) * 6 * shake : 0) };
+  renderer.render(ctx, sc, view2, t, dt, sceneState(mode === 'play'));
+  if (flash > 0) { ctx.fillStyle = `rgba(255,240,200,${flash * 0.5})`; ctx.fillRect(0, 0, view.w, view.h); }
+  if (deathFade > 0) { ctx.fillStyle = `rgba(8,3,20,${Math.min(1, deathFade * 1.3)})`; ctx.fillRect(0, 0, view.w, view.h); }
+  if (mode === 'title') { ctx.fillStyle = 'rgba(8,3,20,0.35)'; ctx.fillRect(0, 0, view.w, view.h); }
+  ui.draw(ctx, mode, view, t, { game, muted: sound.muted, canContinue, confirm, banner, toast, shopMsg });
 
   sctx.imageSmoothingEnabled = false;
   sctx.drawImage(buf, 0, 0, screen.width, screen.height);
   requestAnimationFrame(frame);
 }
 
-if (sceneParam === 'play') { setupTitle(); startGame(); }
-else setupTitle();
+load(false);
+// test hooks: ?play skips the title, ?room=<id> teleports, ?mode=map|shop|paused opens a screen
+if (params.has('play') || params.has('room')) {
+  if (params.has('dash')) game.player.abilities.add('dash');
+  if (params.has('room')) { const r = game.world.byId[params.get('room')]; game.player.x = r.anchor.x * TS + 4; game.player.y = -(r.anchor.y + 1) * TS + 4; centerCam(true); }
+  if (params.has('met')) game.met = true;
+  startPlay();
+  if (params.get('mode')) mode = params.get('mode');
+}
 requestAnimationFrame(frame);
-
-// test hooks
-window.__fonar = { get game() { return game; }, get mode() { return mode; }, start: startGame, cam };
-
+window.__fonar = { get game() { return game; }, cam, get view() { return view; }, get mode() { return mode; }, set mode(m) { mode = m; }, act, touch, renderer: () => renderer };
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js').catch(() => { });

@@ -60,6 +60,46 @@ export class Sound {
     src.connect(bp).connect(g).connect(this.master); src.start(t); src.stop(t + 2.1);
   }
 
+  _noise(t0, dur, vol, freq, q = 1, type = 'bandpass', sweep = null) {
+    const ac = this.ac, src = ac.createBufferSource(); src.buffer = this.noise;
+    const f = ac.createBiquadFilter(); f.type = type; f.Q.value = q; f.frequency.setValueAtTime(freq, t0);
+    if (sweep) f.frequency.exponentialRampToValueAtTime(sweep, t0 + dur);
+    const g = ac.createGain(); g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(f).connect(g).connect(this.master); src.start(t0, Math.random()); src.stop(t0 + dur + 0.05);
+  }
+  _sweep(f0, f1, type, t0, dur, vol) {
+    const ac = this.ac, o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+    g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g).connect(this.master); o.start(t0); o.stop(t0 + dur + 0.05);
+  }
+  // short effects; each is cheap and rate-limited by the caller's events
+  play(name) {
+    if (!this.ac) return;
+    const t = this.ac.currentTime;
+    switch (name) {
+      case 'shot': this._tone(1400 + Math.random() * 200, 'square', t, 0.04, 0.018); break;
+      case 'hit': this._sweep(600, 250, 'square', t, 0.06, 0.05); break;
+      case 'kill': this._sweep(900, 120, 'triangle', t, 0.18, 0.12); this._noise(t, 0.15, 0.12, 1800, 2); break;
+      case 'hurt': this._sweep(300, 70, 'sawtooth', t, 0.3, 0.14); this._noise(t, 0.2, 0.15, 500, 1); break;
+      case 'dash': this._noise(t, 0.22, 0.22, 600, 1.2, 'bandpass', 3000); break;
+      case 'break': this._noise(t, 0.3, 0.35, 900, 0.8, 'lowpass', 200); this._tone(110, 'square', t, 0.12, 0.08); break;
+      case 'pickup': this._tone(1568 + Math.random() * 300, 'sine', t, 0.12, 0.05); break;
+      case 'great': for (const [i, f] of [261.63, 329.63, 392, 523.25, 659.25].entries()) { this._tone(f, 'sine', t + i * 0.09, 2.4, 0.11); this._tone(f * 2, 'triangle', t + i * 0.09, 1.2, 0.03); } break;
+      case 'shard': for (const [i, f] of [783.99, 987.77, 1174.66, 1567.98].entries()) this._tone(f, 'sine', t + i * 0.07, 0.9, 0.08); break;
+      case 'roar': this._sweep(140, 45, 'sawtooth', t, 1.4, 0.2); this._noise(t, 1.2, 0.25, 400, 0.7, 'lowpass', 120); break;
+      case 'slam': this._sweep(90, 30, 'sine', t, 0.5, 0.35); this._noise(t, 0.35, 0.3, 300, 0.8, 'lowpass'); break;
+      case 'tell': this._sweep(500, 900, 'triangle', t, 0.35, 0.05); break;
+      case 'web': this._noise(t, 0.2, 0.08, 2500, 3); break;
+      case 'defeat': this._sweep(400, 40, 'sawtooth', t, 2, 0.16); for (const [i, f] of [392, 493.88, 587.33, 783.99].entries()) this._tone(f, 'sine', t + 1 + i * 0.15, 2.5, 0.1); break;
+      case 'ability': for (const [i, f] of [523.25, 659.25, 783.99, 1046.5, 1318.5].entries()) this._tone(f, 'triangle', t + i * 0.11, 1.5, 0.08); break;
+      case 'buy': this._tone(1046.5, 'sine', t, 0.3, 0.08); this._tone(1318.5, 'sine', t + 0.08, 0.5, 0.08); break;
+      case 'deny': this._tone(180, 'square', t, 0.15, 0.05); break;
+      case 'talk': this._tone(380 + Math.random() * 140, 'square', t, 0.04, 0.025); break;
+      case 'ui': this._tone(880, 'sine', t, 0.08, 0.05); break;
+    }
+  }
+
   over() {
     if (!this.ac) return;
     const ac = this.ac, t = ac.currentTime;
@@ -70,26 +110,48 @@ export class Sound {
     o.connect(lp).connect(g).connect(this.master); o.start(t); o.stop(t + 1.6);
   }
 
-  startAmbient() {
-    if (!this.ac || this.ambientOn) return;
-    this.ambientOn = true;
-    const ac = this.ac, out = ac.createGain(); out.gain.value = 0.05;
-    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+  // Per-zone ambient beds that crossfade; plus a boss layer.
+  _bed(notes, type, cutoff, vol) {
+    const ac = this.ac, out = ac.createGain(); out.gain.value = 0;
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = cutoff;
     lp.connect(out).connect(this.master);
-    for (const [f, det] of [[130.81, -4], [196, 3], [261.63, 6], [329.63, -2]]) {
-      const o = ac.createOscillator(); o.type = 'triangle'; o.frequency.value = f; o.detune.value = det;
+    for (const [f, det] of notes) {
+      const o = ac.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = det;
       const g = ac.createGain(); g.gain.value = 0.25;
-      const lfo = ac.createOscillator(); lfo.frequency.value = 0.07 + Math.random() * 0.1;
-      const lg = ac.createGain(); lg.gain.value = 0.2; lfo.connect(lg).connect(g.gain);
+      const lfo = ac.createOscillator(); lfo.frequency.value = 0.06 + Math.random() * 0.1;
+      const lg = ac.createGain(); lg.gain.value = 0.18; lfo.connect(lg).connect(g.gain);
       o.connect(g).connect(lp); o.start(); lfo.start();
     }
-    // gentle twinkles
-    const twinkle = () => {
-      if (!this.ac) return;
-      const n = NOTES[Math.floor(Math.random() * NOTES.length)] * 2;
-      this._tone(n, 'sine', this.ac.currentTime, 1.5, 0.025);
-      setTimeout(twinkle, 1500 + Math.random() * 3000);
-    };
-    setTimeout(twinkle, 2000);
+    return { out, vol };
+  }
+  zone(name) {
+    if (!this.ac) return;
+    if (!this.beds) {
+      this.beds = {
+        hub: this._bed([[130.81, -4], [196, 3], [261.63, 6], [329.63, -2]], 'triangle', 900, 0.05),
+        catacombs: this._bed([[55, 0], [82.41, 4], [110, -3], [130.81, 5]], 'sawtooth', 260, 0.06),
+        boss: this._bed([[73.42, 0], [77.78, 6], [110, -5], [146.83, 3]], 'sawtooth', 700, 0),
+      };
+      const tick = () => { // hub twinkles, catacomb drips
+        if (!this.ac) return;
+        const t = this.ac.currentTime;
+        if (this.cur === 'hub') this._tone(NOTES[Math.floor(Math.random() * NOTES.length)] * 2, 'sine', t, 1.5, 0.025);
+        else if (this.cur === 'catacombs') { const f = 1200 + Math.random() * 900; this._sweep(f, f * 1.8, 'sine', t, 0.12, 0.04); }
+        setTimeout(tick, 1200 + Math.random() * 2600);
+      };
+      setTimeout(tick, 1500);
+    }
+    this.cur = name;
+    const t = this.ac.currentTime;
+    for (const [k, b] of Object.entries(this.beds)) if (k !== 'boss') b.out.gain.setTargetAtTime(k === name ? b.vol : 0, t, 1.2);
+  }
+  bossMusic(on) {
+    if (!this.ac || !this.beds) return;
+    const b = this.beds.boss, t = this.ac.currentTime;
+    b.out.gain.setTargetAtTime(on ? 0.07 : 0, t, on ? 0.5 : 2);
+    if (on && !this._pulse) {
+      this._pulse = setInterval(() => { if (!this.ac) return; const t2 = this.ac.currentTime; this._sweep(80, 40, 'sine', t2, 0.25, 0.18); this._sweep(80, 40, 'sine', t2 + 0.3, 0.2, 0.12); }, 1100);
+    }
+    if (!on && this._pulse) { clearInterval(this._pulse); this._pulse = null; }
   }
 }

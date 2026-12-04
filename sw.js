@@ -1,28 +1,39 @@
 // Offline cache: everything the game needs. Bump VERSION on every release.
-const VERSION = 'fonar-v2';
+const VERSION = 'fonar-v3';
 const FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon-180.png',
   './icons/icon-512.png',
+  './src/actors-art.js',
   './src/audio.js',
+  './src/combat.js',
   './src/background.js',
-  './src/darkness.js',
+  './src/boss.js',
+  './src/dialogue.js',
+  './src/enemies.js',
+  './src/enemy-art.js',
   './src/font.js',
   './src/game.js',
   './src/light.js',
+  './src/input.js',
   './src/main.js',
+  './src/map.js',
   './src/palette.js',
   './src/particles.js',
+  './src/player.js',
   './src/render.js',
   './src/rng.js',
+  './src/save.js',
   './src/scene.js',
   './src/sprites.js',
   './src/tiles.js',
   './src/ui.js',
   './src/view.js',
   './src/world.js',
+  './src/zones/hub.js',
+  './src/zones/catacombs.js',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
