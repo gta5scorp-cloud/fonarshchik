@@ -1,154 +1,193 @@
-// Game rules: flight, lanterns, wind, the rising Darkness, score. Pure logic (no DOM).
-import { World, WORLD_W, isSolid } from './world.js';
+// Game state: world, flame, enemies, boss, lanterns, items, saves, death and the shop. No DOM.
+import { World, TILE, isSolid } from './world.js';
+import { Player, tileOf } from './player.js';
+import { Combat } from './combat.js';
+import { makeEnemy, updateEnemy } from './enemies.js';
+import { SpiderBoss } from './boss.js';
 import { makeRng } from './rng.js';
+import { LINES, SHOP } from './dialogue.js';
 
-export const TS = 8;
-export const DARK_BASE = 2.2;        // tiles per second
-export const DARK_ACCEL = 0.15;      // + per 10 s
-export const MAX_GAP = 24;           // tiles: the darkness never falls further behind (stays on screen)
-export const ENERGY_DECAY = 0.05;    // flame lost per second (20 s from full to out)
-export const LANTERN_ENERGY = 0.3;   // flame gained per lit lantern
-export const MAX_SPEED = 110;        // px/s
-export const LIGHT_RADIUS = 12;      // px (1.5 tiles)
-const R = 3;                         // player collision half-size, px
-
-export const tileOf = (x, y) => [Math.floor(x / TS), -Math.floor(y / TS) - 1];
+const TS = 8, TOUCH = 10, ACTIVE = 380;
+const center = (o) => ({ x: o.x * TS + 4, y: -(o.y + 1) * TS + 4 });
+const key = (x, y) => x + ',' + y;
 
 export class Game {
-  constructor(seed, storage) {
-    this.seed = seed;
-    this.storage = storage;
+  constructor(seed, store, saveData = null) {
+    this.store = store;
     this.world = new World(seed);
-    this.world.ensure(80);
-    this._markNew();
-    this.rng = makeRng(seed + 99);
-    const sx = Math.floor((this.world.edgeL(2) + this.world.edgeR(2)) / 2);
-    this.player = { x: sx * TS + 4, y: -3 * TS + 4, vx: 0, vy: 0 };
-    this.target = null;
-    this.state = 'play';
-    this.time = 0;
-    this.darkTile = -12;  // a few seconds of head start
-    this.darkPaused = false;
-    this.started = false;   // the run begins with the first touch
-    this.energy = 1;
-    this.overReason = null;
-    this.lanternScore = 0;
-    this.maxHeight = 0;
-    this.best = storage.get() || 0;
-    this.winds = [];
-    this.windTimer = 7;
-    this.onLight = null; this.onOver = null; this.onWind = null;
+    this.rng = makeRng(seed + 404);
+    this.combat = new Combat(makeRng(seed + 405));
+    this.events = [];
+    this.visited = new Set(); this.collected = new Set(); this.bought = new Set(); this.broken = new Set();
+    this.shards = 0; this.met = false; this.knownMap = false; this.bundle = null; this.dialogue = null;
+    this.lastGreat = 'square'; this.seen = new Set(); this.room = null;
+    const d = saveData;
+    this.player = new Player(0, 0);
+    this.player.onBreak = (x, y) => { this.broken.add(key(x, y)); this.events.push({ type: 'break', x, y }); };
+    this.player.onHurt = () => this.events.push({ type: 'hurt' });
+    if (d) this._apply(d);
+    this._placeAt(this.lastGreat);
+    const arena = this.world.byId['cat-boss'];
+    if (!(d && d.boss)) {
+      this.boss = new SpiderBoss({ x0: arena.x0, y0: arena.y0, x1: arena.x1, y1: arena.y1 });
+      this.boss.onDefeat = () => this._bossDefeated();
+      this.boss.onEvent = (type, name) => this.events.push({ type: 'boss', what: type, name });
+    } else this.boss = null;
+    this._spawnEnemies();
   }
 
-  get height() { return Math.max(0, tileOf(this.player.x, this.player.y)[1]); }
-  get score() { return this.maxHeight + this.lanternScore; }
-  get darkY() { return -this.darkTile * TS; } // world px of the surface
+  get sparks() { return this.player.sparks; }
+  get items() { return this.world.items.filter(i => !this.collected.has(i.id)); }
 
-  // lanterns above the street start dark: the lamplighter lights the city on the way up
-  _markNew() {
-    for (const l of this.world.lanterns) if (!l.seen) { l.seen = true; if (l.y > 6) l.lit = false; }
-  }
+  ctx() { return { player: this.player, world: this.world, combat: this.combat, rng: this.rng, spawn: (k, x, y) => this.enemies.push({ ...makeEnemy(k, x, y), summoned: true }) }; }
 
-  input(x, y, down) { this.target = down ? { x, y } : null; if (down) this.started = true; }
-
-  darkSpeed() {
-    const base = DARK_BASE + DARK_ACCEL * Math.floor(this.time / 10);
-    let n = 0;
-    for (const l of this.world.lanterns) if (l.lit && l.y >= this.darkTile && l.y <= this.darkTile + 10) n++;
-    return base * Math.max(0.3, 1 - 0.08 * n);
-  }
-
-  spawnWind(tileY, dir) {
-    const w = { y: tileY, half: 3, dir, x: dir > 0 ? -24 : WORLD_W * TS + 24, speed: 170 };
-    this.winds.push(w);
-    if (this.onWind) this.onWind(w);
-    return w;
-  }
-
-  // -1..1 visual gust strength near a tile row
-  windAt(tileY) {
-    let s = 0;
-    for (const w of this.winds) if (Math.abs(w.y - tileY) <= w.half + 4) s += w.dir;
-    return Math.max(-1, Math.min(1, s));
-  }
-
-  _solidAt(x, y) {
-    const pts = [[x - R, y - R], [x + R, y - R], [x - R, y + R], [x + R, y + R]];
-    for (const [px, py] of pts) { const [tx, ty] = tileOf(px, py); if (isSolid(this.world.get(tx, ty))) return true; }
-    return false;
-  }
-
-  update(dt) {
-    if (this.state !== 'play') return;
+  _apply(d) {
     const p = this.player;
-    if (this.started) this.time += dt;
+    p.sparks = d.sparks; p.maxHp = d.maxHp; p.hp = Math.max(1, Math.min(d.hp, d.maxHp));
+    for (const a of d.abilities) p.abilities.add(a);
+    this.shards = d.shards; this.met = d.met; this.knownMap = d.knownMap; this.lastGreat = d.lastGreat;
+    for (const i of d.items) this.collected.add(i);
+    for (const b of d.bought) this.bought.add(b);
+    for (const v of d.visited) this.visited.add(v);
+    const lit = new Set(d.lit);
+    for (const l of this.world.lanterns) if (lit.has(key(l.x, l.y))) l.lit = true;
+    for (const b of d.broken) { const [x, y] = b.split(',').map(Number); if (this.world.get(x, y) === TILE.PLANK) this.world.set(x, y, TILE.AIR); this.broken.add(b); }
+    this.bundle = d.bundle || null;
+    if (d.boss) { const a = this.world.lanterns.find(l => l.id === 'arena'); a.locked = false; a.lit = true; }
+  }
 
-    // --- flight ---
-    if (this.target) {
-      const dx = this.target.x - p.x, dy = this.target.y - p.y, d = Math.hypot(dx, dy) || 1;
-      const sp = Math.min(MAX_SPEED, d * 4);
-      const k = Math.min(1, dt * 7);
-      p.vx += (dx / d * sp - p.vx) * k; p.vy += (dy / d * sp - p.vy) * k;
-    } else {
-      const k = Math.min(1, dt * 3);
-      p.vx -= p.vx * k; p.vy -= p.vy * k;
-      p.vy += Math.sin(this.time * 2.4) * 6 * dt;
-    }
-    const [ptx, pty] = tileOf(p.x, p.y);
-    for (const w of this.winds) if (Math.abs(w.y - pty) <= w.half) p.vx += w.dir * 140 * dt;
-    const nx = p.x + p.vx * dt;
-    if (!this._solidAt(nx, p.y)) p.x = nx; else p.vx = 0;
-    const ny = p.y + p.vy * dt;
-    if (!this._solidAt(p.x, ny)) p.y = ny; else p.vy = 0;
+  _great(id) { return this.world.lanterns.find(l => l.great && l.id === id); }
+  _placeAt(id) {
+    const l = this._great(id), c = center(l);
+    this.player.x = c.x + 12; this.player.y = c.y; this.player.vx = this.player.vy = 0;
+    if (isSolid(this.world.get(...tileOf(this.player.x, this.player.y)))) this.player.x = c.x - 12;
+    this.atGreat = id;
+  }
 
-    // --- lanterns ---
-    for (const l of this.world.lanterns) {
-      if (l.lit) continue;
-      const lx = l.x * TS + 4, ly = -(l.y + 1) * TS + 4;
-      if (Math.hypot(lx - p.x, ly - p.y) < LIGHT_RADIUS) {
-        l.lit = true; this.lanternScore += 10;
-        this.energy = Math.min(1, this.energy + LANTERN_ENERGY);
-        if (this.onLight) this.onLight(l);
-      }
-    }
+  _spawnEnemies() {
+    this.enemies = this.world.spawns.filter(s => s.kind !== 'boss').map(s => makeEnemy(s.kind, s.x * TS + 4, -(s.y + 1) * TS + 4));
+  }
 
-    // --- wind ---
-    if (this.started) this.windTimer -= dt;
-    if (this.windTimer <= 0) {
-      const interval = Math.max(2.5, 8 - this.time / 25);
-      this.windTimer = interval * (0.75 + this.rng() * 0.5);
-      this.spawnWind(pty + Math.floor((this.rng() - 0.3) * 24), this.rng() < 0.5 ? 1 : -1);
-    }
-    for (const w of this.winds) {
-      w.x += w.dir * w.speed * dt;
-      for (const l of this.world.lanterns) {
-        if (!l.lit || Math.abs(l.y - w.y) > w.half) continue;
-        const lx = l.x * TS + 4;
-        if (w.dir > 0 ? lx < w.x : lx > w.x) l.lit = false;
-      }
-    }
-    this.winds = this.winds.filter(w => w.x > -40 && w.x < WORLD_W * TS + 40);
+  serialize() {
+    const p = this.player;
+    return {
+      v: 1, sparks: p.sparks, hp: p.hp, maxHp: p.maxHp, shards: this.shards, items: [...this.collected], abilities: [...p.abilities],
+      lit: this.world.lanterns.filter(l => l.lit).map(l => key(l.x, l.y)), visited: [...this.visited], lastGreat: this.lastGreat,
+      boss: !this.boss, bought: [...this.bought], met: this.met, broken: [...this.broken], knownMap: this.knownMap, bundle: this.bundle,
+    };
+  }
+  save() { this.store.save(JSON.stringify(this.serialize())); this.events.push({ type: 'saved' }); }
 
-    // --- darkness ---
-    if (!this.darkPaused && this.started) {
-      this.darkTile += this.darkSpeed() * dt;
-      const lag = tileOf(p.x, p.y)[1] - MAX_GAP - this.darkTile;
-      if (lag > 0) this.darkTile += Math.max(lag * Math.min(1, dt * 3), Math.min(lag, 12 * dt));
-    }
-    if (this.started) this.energy = Math.max(0, this.energy - ENERGY_DECAY * dt);
+  say(k) { this.dialogue = { key: k, lines: LINES[k], i: 0 }; this.events.push({ type: 'dialogue', key: k }); }
+  advanceDialogue() { if (!this.dialogue) return; if (++this.dialogue.i >= this.dialogue.lines.length) this.dialogue = null; }
 
-    // --- world streaming & score ---
-    const [, ty] = tileOf(p.x, p.y);
-    this.maxHeight = Math.max(this.maxHeight, ty);
-    this.world.ensure(ty + 60);
-    this._markNew();
-    this.world.unloadBelow(Math.floor(this.darkTile) - 48);
+  rest(id) {
+    this.player.hp = this.player.maxHp;
+    this.lastGreat = id;
+    this._spawnEnemies();
+    this.events.push({ type: 'rest', id });
+    this.save();
+  }
 
-    const reason = p.y > this.darkY ? 'dark' : (this.started && this.energy <= 0 ? 'out' : null);
-    if (reason) {
-      this.state = 'over'; this.overReason = reason;
-      if (this.score > this.best) { this.best = this.score; this.storage.set(this.best); }
-      if (this.onOver) this.onOver();
+  buy(id) {
+    const item = SHOP.find(s => s.id === id), p = this.player;
+    if (!item || this.bought.has(id) || p.sparks < item.price) return false;
+    p.sparks -= item.price; this.bought.add(id);
+    if (id === 'map') this.knownMap = true;
+    if (id === 'shard') this._gainShard();
+    this.events.push({ type: 'buy', id });
+    this.save();
+    return true;
+  }
+
+  _gainShard() {
+    this.shards++;
+    if (this.shards % 4 === 0) { this.player.maxHp = Math.min(8, this.player.maxHp + 1); this.player.hp = this.player.maxHp; this.say('fullShard'); }
+    else if (this.shards === 1) this.say('shard');
+    this.events.push({ type: 'shard', n: this.shards });
+  }
+
+  _bossDefeated() {
+    this.player.abilities.add('dash');
+    const a = this._great('arena'); a.locked = false; a.lit = true;
+    this.boss = null;
+    this.lastGreat = 'arena';
+    this.events.push({ type: 'ability', id: 'dash' });
+    this.say('dashGot');
+    this.save();
+  }
+
+  _die() {
+    const p = this.player;
+    this.bundle = p.sparks > 0 ? { x: p.x, y: p.y, amount: p.sparks } : null;
+    p.sparks = 0; p.hp = p.maxHp; p.inv = 1.5;
+    this.events.push({ type: 'death', x: p.x, y: p.y });
+    this.combat.shots.length = 0;
+    if (this.boss) { // the arena resets
+      const b = this.boss; b.hp = b.maxHp; b.active = false; b._closed = false; b.state = 'wait'; b.timer = 1.5; b.y = b.hangY;
+      b._setDoors(this.world, false);
     }
+    this._placeAt(this.lastGreat);
+    this._spawnEnemies();
+    this.save();
+  }
+
+  // input: { target:{x,y}|null (world px), tap:{x,y}|null (world px) }
+  update(dt, input = {}) {
+    if (this.dialogue) return;
+    const p = this.player, w = this.world;
+    if (input.tap) { if (p.dash(input.tap.x - p.x, input.tap.y - p.y)) this.events.push({ type: 'dash' }); }
+    p.update(dt, w, input.target || null);
+
+    const ctx = this.ctx(), live = [];
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (Math.abs(e.x - p.x) < ACTIVE && Math.abs(e.y - p.y) < ACTIVE) { updateEnemy(e, dt, ctx); live.push(e); }
+    }
+    if (this.boss) { this.boss.update(dt, ctx); if (this.boss && this.boss.alive && this.boss.active) live.push(this.boss); }
+    this.combat.update(dt, p, live, w);
+
+    // lanterns
+    let nearGreat = null;
+    for (const l of w.lanterns) {
+      const c = center(l), d = Math.hypot(c.x - p.x, c.y - p.y);
+      if (d > (l.great ? 14 : TOUCH)) continue;
+      if (l.great) {
+        if (l.locked) continue;
+        nearGreat = l.id;
+        if (!l.lit) { l.lit = true; this.events.push({ type: 'light', great: true, x: l.x, y: l.y }); }
+        if (this.atGreat !== l.id) this.rest(l.id);
+      } else if (!l.lit) { l.lit = true; this.events.push({ type: 'light', x: l.x, y: l.y, color: l.color }); }
+    }
+    this.atGreat = nearGreat;
+    // items
+    for (const it of this.items) {
+      const c = center(it);
+      if (Math.hypot(c.x - p.x, c.y - p.y) < TOUCH) { this.collected.add(it.id); this.events.push({ type: 'item', kind: it.kind, x: c.x, y: c.y }); if (it.kind === 'shard') this._gainShard(); this.save(); }
+    }
+    // the spark bundle left at the last death
+    if (this.bundle && Math.hypot(this.bundle.x - p.x, this.bundle.y - p.y) < TOUCH) {
+      p.sparks += this.bundle.amount; this.events.push({ type: 'bundle', amount: this.bundle.amount }); this.bundle = null; this.save();
+    }
+    // the old lamplighter
+    const n = w.npcs[0], nc = center(n), nearNpc = Math.hypot(nc.x - p.x, nc.y - p.y) < 14;
+    if (nearNpc && !this.atNpc) {
+      if (!this.met) { this.met = true; this.say('intro'); this.save(); }
+      else this.events.push({ type: 'shop' });
+    }
+    this.atNpc = nearNpc;
+    // hints, the sealed rooftops door
+    const [tx, ty] = tileOf(p.x, p.y);
+    const near = (t) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => w.get(tx + dx, ty + dy) === t);
+    if (!this.seen.has('plank') && !p.abilities.has('dash') && near(TILE.PLANK)) { this.seen.add('plank'); this.say('plank'); }
+    if (!this.seen.has('water') && p.inWater) { this.seen.add('water'); this.say('water'); }
+    const r = w.roomAt(tx, ty);
+    if (r) {
+      if (!this.visited.has(r.id)) { this.visited.add(r.id); this.events.push({ type: 'room', id: r.id }); }
+      if (!this.room || this.room.zone !== r.zone) this.events.push({ type: 'zone', zone: r.zone });
+      if (r.id === 'roofs-gate' && this.room !== r) this.say('rooftopsSign');
+      this.room = r;
+    }
+    if (p.dead) this._die();
   }
 }

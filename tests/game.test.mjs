@@ -1,0 +1,133 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Game } from '../src/game.js';
+import { parseSave, KEY } from '../src/save.js';
+
+const mem = () => { let s = null; return { load: () => s, save: (v) => { s = v; }, get raw() { return s; } }; };
+const lpx = (l) => ({ x: l.x * 8 + 4, y: -(l.y + 1) * 8 + 4 });
+const step = (g, n = 1, input = {}) => { for (let i = 0; i < n; i++) g.update(1 / 60, input); };
+// the player taps through any open dialogue, then plays
+const go = (g, n = 1, input = {}) => { for (let i = 0; i < n; i++) { while (g.dialogue) g.advanceDialogue(); g.update(1 / 60, input); } };
+const at = (g, o) => { const p = lpx(o); g.player.x = p.x; g.player.y = p.y; };
+
+test('the game starts in the hub square next to the lit Great lantern', () => {
+  const g = new Game(1, mem());
+  assert.equal(g.world.roomAt(Math.floor(g.player.x / 8), -Math.floor(g.player.y / 8) - 1).id, 'hub-street');
+  assert.equal(g.lastGreat, 'square');
+  assert.ok(g.enemies.length > 15);
+  assert.ok(g.boss);
+});
+
+test('touching a lantern lights it and it stays lit after save and load', () => {
+  const st = mem(), g = new Game(1, st);
+  const l = g.world.lanterns.find(l => !l.lit && !l.great);
+  at(g, l); step(g);
+  assert.equal(l.lit, true);
+  assert.ok(g.events.some(e => e.type === 'light'));
+  g.save();
+  const g2 = new Game(1, st, parseSave(st.raw));
+  assert.equal(g2.world.lanterns.find(o => o.x === l.x && o.y === l.y).lit, true);
+});
+
+test('a Great lantern heals, respawns enemies and saves', () => {
+  const st = mem(), g = new Game(1, st);
+  const crypt = g.world.lanterns.find(l => l.id === 'crypt');
+  g.player.hp = 1; g.enemies[0].alive = false;
+  at(g, crypt); step(g);
+  assert.equal(g.player.hp, g.player.maxHp);
+  assert.equal(g.lastGreat, 'crypt');
+  assert.ok(g.enemies.every(e => e.alive));
+  assert.ok(st.raw, 'saved');
+  assert.equal(parseSave(st.raw).lastGreat, 'crypt');
+});
+
+test('death drops a bundle and respawns at the last Great lantern; a second death loses the first bundle', () => {
+  const g = new Game(1, mem());
+  g.player.sparks = 25;
+  const deathSpot = { x: g.player.x + 40, y: g.player.y };
+  g.player.x = deathSpot.x; g.player.hp = 0; step(g);
+  assert.deepEqual([g.bundle.amount, Math.round(g.bundle.x)], [25, Math.round(deathSpot.x)]);
+  assert.equal(g.player.sparks, 0);
+  assert.equal(g.player.hp, g.player.maxHp);
+  const sq = lpx(g.world.lanterns.find(l => l.id === 'square'));
+  assert.ok(Math.hypot(g.player.x - sq.x, g.player.y - sq.y) < 24, 'respawned at the square');
+  g.player.sparks = 7; g.player.x += 60; g.player.hp = 0; step(g);
+  assert.equal(g.bundle.amount, 7);
+});
+
+test('picking up the bundle restores the sparks', () => {
+  const g = new Game(1, mem());
+  g.bundle = { x: g.player.x + 3, y: g.player.y, amount: 40 };
+  step(g);
+  assert.equal(g.bundle, null);
+  assert.equal(g.player.sparks, 40);
+});
+
+test('four flame shards raise maxHp by one', () => {
+  const g = new Game(1, mem());
+  const shards = g.world.items.filter(i => i.kind === 'shard');
+  g.player.sparks = 60; assert.equal(g.buy('shard'), true);
+  for (const s of shards) { at(g, s); go(g); }
+  while (g.dialogue) g.advanceDialogue();
+  assert.equal(g.shards, 4);
+  assert.equal(g.player.maxHp, 5);
+  assert.equal(g.player.hp, 5);
+});
+
+test('buying: not enough sparks fails; the shard sells once; the map reveals the catacombs', () => {
+  const g = new Game(1, mem());
+  g.player.sparks = 10;
+  assert.equal(g.buy('map'), false);
+  g.player.sparks = 200;
+  assert.equal(g.buy('map'), true); assert.equal(g.knownMap, true); assert.equal(g.player.sparks, 170);
+  assert.equal(g.buy('shard'), true); assert.equal(g.buy('shard'), false); assert.equal(g.player.sparks, 110);
+});
+
+test('defeating the boss grants dash, lights the arena lantern and saves', () => {
+  const st = mem(), g = new Game(1, st);
+  g.boss.onHit(999); g.boss.update(1 / 60, g.ctx());
+  step(g);
+  assert.ok(g.player.abilities.has('dash'));
+  const arena = g.world.lanterns.find(l => l.id === 'arena');
+  assert.equal(arena.locked, false); assert.equal(arena.lit, true);
+  assert.ok(parseSave(st.raw).abilities.includes('dash'));
+  assert.ok(g.dialogue && g.dialogue.key === 'dashGot');
+});
+
+test('a tap dashes toward the tapped point once dash is learned', () => {
+  const g = new Game(1, mem());
+  g.player.abilities.add('dash');
+  const x0 = g.player.x;
+  go(g);
+  go(g, 1, { tap: { x: g.player.x + 100, y: g.player.y } });
+  go(g, 10);
+  assert.ok(g.player.x - x0 > 40);
+});
+
+test('meeting the lamplighter starts the intro dialogue once, then opens the shop', () => {
+  const g = new Game(1, mem());
+  const n = g.world.npcs[0];
+  at(g, n); step(g);
+  assert.equal(g.dialogue.key, 'intro');
+  while (g.dialogue) g.advanceDialogue();
+  g.player.x += 60; step(g); at(g, n); step(g);
+  assert.ok(g.events.some(e => e.type === 'shop'));
+});
+
+test('parseSave rejects garbage, a wrong version and missing fields', () => {
+  assert.equal(parseSave('not json'), null);
+  assert.equal(parseSave(null), null);
+  assert.equal(parseSave(JSON.stringify({ v: 99 })), null);
+  assert.equal(parseSave(JSON.stringify({ v: 1 })), null);
+  assert.equal(KEY, 'fonar.save.v1');
+  const g = new Game(1, mem());
+  assert.ok(parseSave(JSON.stringify(g.serialize())));
+});
+
+test('rooms entered are remembered and saved', () => {
+  const st = mem(), g = new Game(1, st);
+  step(g);
+  assert.ok(g.visited.has('hub-street'));
+  g.save();
+  assert.ok(parseSave(st.raw).visited.includes('hub-street'));
+});
