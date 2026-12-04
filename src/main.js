@@ -44,9 +44,11 @@ const sound = new Sound(storage);
 const ui = new UI();
 const cam = { x: 0, y: 0 };
 let mode = 'title';
+let bestCached = storage.get();
 let game = null, world = null, renderer = null, t = 0, overTime = 0;
 
 function setupTitle() {
+  bestCached = storage.get();
   world = new World(newSeed());
   world.ensure(200);
   renderer = new SceneRenderer(world);
@@ -158,7 +160,7 @@ function frame(now) {
       ctx.restore();
     }
   }
-  if (sceneParam !== 'shot') ui.draw(ctx, mode, view, t, { game, best: storage.get(), muted: sound.muted, overTime });
+  if (sceneParam !== 'shot') ui.draw(ctx, mode, view, t, { game, best: game ? game.best : bestCached, muted: sound.muted, overTime });
 
   sctx.imageSmoothingEnabled = false;
   sctx.drawImage(buf, 0, 0, screen.width, screen.height);
