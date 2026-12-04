@@ -13,6 +13,7 @@ const FILES = [
   './src/game.js',
   './src/light.js',
   './src/main.js',
+  './src/map.js',
   './src/palette.js',
   './src/particles.js',
   './src/render.js',
@@ -23,6 +24,8 @@ const FILES = [
   './src/ui.js',
   './src/view.js',
   './src/world.js',
+  './src/zones/hub.js',
+  './src/zones/catacombs.js',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

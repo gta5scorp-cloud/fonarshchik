@@ -1,0 +1,57 @@
+// The authored room graph of the slice. Cells are CELL_W x CELL_H tiles; cy grows upward,
+// cell (0,0) is street level of the hub, the catacombs go down to negative cy.
+// exits: carved through the rock between neighbouring rooms. gate:'dash' = plank barrier,
+// open:true = the whole shared border is removed (one continuous space, used in the hub).
+export const ROOMS = [
+  // --- Нижний город (hub) ---
+  { id: 'hub-alley-w', zone: 'hub', cx: 0, cy: 0, w: 1, h: 1, name: 'ЗАПАДНЫЙ ПЕРЕУЛОК',
+    exits: [{ to: 'hub-street', open: true }, { to: 'cat-shaft' }] },
+  { id: 'hub-street', zone: 'hub', cx: 1, cy: 0, w: 2, h: 1, name: 'ПЛОЩАДЬ',
+    content: { great: 'square', npc: 'lamplighter' },
+    exits: [{ to: 'hub-alley-e', open: true }, { to: 'hub-roofs', open: true }] },
+  { id: 'hub-alley-e', zone: 'hub', cx: 3, cy: 0, w: 1, h: 1, name: 'ВОСТОЧНЫЙ ПЕРЕУЛОК',
+    exits: [{ to: 'cat-grotto', gate: 'dash' }] },
+  { id: 'hub-roofs', zone: 'hub', cx: 1, cy: 1, w: 2, h: 1, name: 'КРЫШИ НИЖНЕГО ГОРОДА',
+    exits: [{ to: 'roofs-gate', gate: 'dash' }] },
+  { id: 'roofs-gate', zone: 'hub', cx: 3, cy: 1, w: 1, h: 1, name: 'ВРАТА КРЫШ',
+    content: { sign: 'rooftops' } },
+
+  // --- Катакомбы ---
+  { id: 'cat-shaft', zone: 'catacombs', cx: 0, cy: -1, w: 1, h: 1, name: 'СТАРЫЙ КОЛОДЕЦ',
+    content: { enemies: [['flyer', 2]] },
+    exits: [{ to: 'cat-flooded' }, { to: 'cat-crypt' }] },
+  { id: 'cat-flooded', zone: 'catacombs', cx: 1, cy: -1, w: 2, h: 1, name: 'ЗАТОПЛЕННЫЙ ЗАЛ', water: true,
+    content: { enemies: [['flyer', 2], ['crawler', 2]] },
+    exits: [{ to: 'cat-grotto' }, { to: 'cat-spitters' }] },
+  { id: 'cat-grotto', zone: 'catacombs', cx: 3, cy: -1, w: 1, h: 1, name: 'ГРИБНОЙ ГРОТ', mushrooms: true,
+    content: { enemies: [['crawler', 2]] }, exits: [] },
+  { id: 'cat-crypt', zone: 'catacombs', cx: 0, cy: -2, w: 1, h: 1, name: 'КРИПТА',
+    content: { great: 'crypt' },
+    exits: [{ to: 'cat-bones' }, { to: 'cat-tunnels' }] },
+  { id: 'cat-bones', zone: 'catacombs', cx: 1, cy: -2, w: 1, h: 1, name: 'КОСТЯНОЙ КОРИДОР',
+    content: { enemies: [['crawler', 3], ['flyer', 1]] },
+    exits: [{ to: 'cat-spitters' }] },
+  { id: 'cat-spitters', zone: 'catacombs', cx: 2, cy: -2, w: 1, h: 1, name: 'ГАЛЕРЕЯ ПЛЕВУНОВ',
+    content: { enemies: [['spitter', 3], ['flyer', 1]] },
+    exits: [{ to: 'cat-secret1', gate: 'dash' }] },
+  { id: 'cat-secret1', zone: 'catacombs', cx: 3, cy: -2, w: 1, h: 1, name: 'ЗАБЫТАЯ НИША', mushrooms: true,
+    content: { items: [['shard', 'shard-niche']] } },
+  { id: 'cat-tunnels', zone: 'catacombs', cx: 0, cy: -3, w: 1, h: 1, name: 'ПОЛЗУЧИЕ ТОННЕЛИ',
+    content: { enemies: [['crawler', 3], ['spitter', 1]] },
+    exits: [{ to: 'cat-deep' }, { to: 'cat-secret2', gate: 'dash' }] },
+  { id: 'cat-deep', zone: 'catacombs', cx: 1, cy: -3, w: 1, h: 1, name: 'ГЛУБИНА', water: true,
+    content: { enemies: [['flyer', 3], ['spitter', 1]] },
+    exits: [{ to: 'cat-preboss' }] },
+  { id: 'cat-preboss', zone: 'catacombs', cx: 2, cy: -3, w: 1, h: 1, name: 'ПАУТИННЫЙ ПРОХОД',
+    content: { enemies: [['flyer', 2], ['crawler', 1]] },
+    exits: [{ to: 'cat-boss' }, { to: 'cat-dead' }] },
+  { id: 'cat-dead', zone: 'catacombs', cx: 3, cy: -3, w: 1, h: 1, name: 'ТУПИК КОСТОПРАВА', mushrooms: true,
+    content: { items: [['shard', 'shard-dead']], enemies: [['spitter', 2]] } },
+  { id: 'cat-secret2', zone: 'catacombs', cx: 0, cy: -4, w: 1, h: 1, name: 'ТАЙНИК', mushrooms: true,
+    content: { items: [['shard', 'shard-cache']] } },
+  { id: 'cat-boss', zone: 'catacombs', cx: 2, cy: -5, w: 2, h: 2, name: 'ЛОГОВО ПАУЧИХИ', arena: true,
+    content: { boss: 'spider', great: 'arena' } },
+];
+
+export const START = { room: 'hub-street' };
+export const ZONE_NAMES = { hub: 'НИЖНИЙ ГОРОД', catacombs: 'КАТАКОМБЫ' };

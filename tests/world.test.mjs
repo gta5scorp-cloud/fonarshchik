@@ -1,64 +1,109 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { World, WORLD_W, CHUNK_H, isSolid, TILE } from '../src/world.js';
+import { World, TILE, WALL, isSolid, CELL_W, CELL_H } from '../src/world.js';
+import { ROOMS, START } from '../src/map.js';
 
-function snapshot(w, y0, y1) {
-  const out = [];
-  for (let y = y0; y < y1; y++) for (let x = 0; x < WORLD_W; x++) out.push(w.get(x, y), w.getWall(x, y));
-  return out.join(',');
+const world = new World(1);
+
+// flood fill over passable tiles from the start point
+function reach(w, planksPassable) {
+  const seen = new Uint8Array(w.W * w.H);
+  const idx = (x, y) => (y - w.yMin) * w.W + x;
+  const pass = (x, y) => { const t = w.get(x, y); return !isSolid(t) || (planksPassable && t === TILE.PLANK); };
+  const s = w.start; const q = [[s.x, s.y]]; seen[idx(s.x, s.y)] = 1;
+  while (q.length) {
+    const [x, y] = q.pop();
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || nx >= w.W || ny < w.yMin || ny >= w.yMin + w.H) continue;
+      const k = idx(nx, ny);
+      if (seen[k] || !pass(nx, ny)) continue;
+      seen[k] = 1; q.push([nx, ny]);
+    }
+  }
+  return (x, y) => seen[idx(x, y)] === 1;
 }
+const roomReached = (w, r, has) => {
+  for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) if (has(x, y)) return true;
+  return false;
+};
 
-test('deterministic per seed', () => {
-  const a = new World(5), b = new World(5), c = new World(6);
-  a.ensure(96); b.ensure(96); c.ensure(96);
-  assert.equal(snapshot(a, -8, 96), snapshot(b, -8, 96));
-  assert.notEqual(snapshot(a, -8, 96), snapshot(c, -8, 96));
+test('world size matches the room grid; outside is stone', () => {
+  for (const r of world.rooms) {
+    assert.ok(r.x0 >= 0 && r.x1 < world.W, r.id);
+    assert.ok(r.y0 >= world.yMin && r.y1 < world.yMin + world.H, r.id);
+  }
+  assert.equal(world.get(-1, 0), TILE.STONE);
+  assert.equal(world.get(world.W, 0), TILE.STONE);
+  assert.equal(CELL_W, 36); assert.equal(CELL_H, 40);
+  assert.equal(world.rooms.length, ROOMS.length);
+  assert.ok(world.roomAt(world.start.x, world.start.y).id === START.room);
 });
 
-test('ground below street is solid, outside world is solid', () => {
-  const w = new World(1); w.ensure(10);
-  for (let x = 0; x < WORLD_W; x++) assert.ok(isSolid(w.get(x, -1)), `x=${x}`);
-  assert.ok(isSolid(w.get(-1, 20)) && isSolid(w.get(WORLD_W, 20)));
+test('every room is reachable from the start with all abilities', () => {
+  const has = reach(world, true);
+  for (const r of world.rooms) assert.ok(roomReached(world, r, has), `room ${r.id} unreachable`);
 });
 
-for (const seed of [1, 2, 3, 4, 5, 11, 42, 99]) {
-  test(`chunks have >=6 lanterns, each anchored (seed ${seed})`, () => {
-    const w = new World(seed); w.ensure(CHUNK_H * 4);
-    for (let c = 0; c < 4; c++) {
-      const ls = w.lanterns.filter(l => Math.floor(l.y / CHUNK_H) === c);
-      assert.ok(ls.length >= 6, `chunk ${c}: ${ls.length}`);
-      for (const l of ls) {
-        assert.ok(['amber', 'cyan', 'pink', 'lime'].includes(l.color));
-        assert.equal(l.lit, true);
-        assert.ok(!isSolid(w.get(l.x, l.y)), 'lantern in air');
-        const anchored = l.mount === 'post' || isSolid(w.get(l.x, l.y - 1)) || isSolid(w.get(l.x, l.y + 1)) || isSolid(w.get(l.x - 1, l.y)) || isSolid(w.get(l.x + 1, l.y));
-        assert.ok(anchored, `lantern ${l.x},${l.y} not anchored`);
-      }
-    }
-  });
+test('without dash, plank-gated areas are unreachable and the main route is not', () => {
+  const has = reach(world, false);
+  const great = (id) => world.lanterns.find(l => l.great && l.id === id);
+  assert.ok(has(great('crypt').x, great('crypt').y), 'crypt lantern');
+  assert.ok(roomReached(world, world.rooms.find(r => r.id === 'cat-boss'), has), 'boss arena');
+  const gatedShards = world.items.filter(i => i.kind === 'shard' && i.gated);
+  assert.equal(gatedShards.length, 2);
+  for (const s of gatedShards) assert.ok(!has(s.x, s.y), `shard ${s.id} reachable without dash`);
+  assert.ok(!roomReached(world, world.rooms.find(r => r.id === 'roofs-gate'), has), 'roofs gate');
+});
 
-  test(`air path of width 3 from street to top (seed ${seed})`, () => {
-    const w = new World(seed); const top = CHUNK_H * 4; w.ensure(top + 4);
-    const open = (x, y) => { for (let dx = 0; dx < 3; dx++) for (let dy = 0; dy < 3; dy++) if (isSolid(w.get(x + dx, y + dy))) return false; return true; };
-    const seen = new Set(); const q = [];
-    for (let x = 0; x < WORLD_W; x++) if (open(x, 0)) { q.push([x, 0]); seen.add(x + ',0'); }
-    let reached = false;
-    while (q.length) {
-      const [x, y] = q.shift();
-      if (y >= top - 3) { reached = true; break; }
-      for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-        const nx = x + dx, ny = y + dy, k = nx + ',' + ny;
-        if (ny < 0 || seen.has(k) || !open(nx, ny)) continue;
-        seen.add(k); q.push([nx, ny]);
-      }
-    }
-    assert.ok(reached);
-  });
-}
+test('every dash-gated exit is closed by planks', () => {
+  const gated = ROOMS.flatMap(r => (r.exits || []).filter(e => e.gate === 'dash').map(e => [r.id, e.to]));
+  assert.ok(gated.length >= 4);
+  for (const [a, b] of gated) {
+    const g = world.gates.find(g => g.from === a && g.to === b);
+    assert.ok(g, `gate ${a}->${b}`);
+    assert.ok(g.tiles.length >= 4);
+    assert.ok(g.tiles.every(([x, y]) => world.get(x, y) === TILE.PLANK));
+  }
+});
 
-test('unload drops chunks below a height', () => {
-  const w = new World(3); w.ensure(CHUNK_H * 5);
-  w.unloadBelow(CHUNK_H * 3);
-  assert.ok(!w.chunks.has(0) && !w.chunks.has(1) && w.chunks.has(3));
-  assert.ok(w.lanterns.every(l => l.y >= CHUNK_H * 2));
+test('Great lanterns: square (lit) in the hub, crypt and arena in the catacombs', () => {
+  const g = Object.fromEntries(world.lanterns.filter(l => l.great).map(l => [l.id, l]));
+  assert.ok(g.square && g.square.lit);
+  assert.ok(g.crypt && !g.crypt.lit);
+  assert.ok(g.arena && g.arena.locked);
+  assert.equal(world.roomAt(g.square.x, g.square.y).id, 'hub-street');
+});
+
+test('four flame shards exist in the world or the shop: three placed, two gated', () => {
+  const shards = world.items.filter(i => i.kind === 'shard');
+  assert.equal(shards.length, 3);
+  assert.equal(new Set(shards.map(s => s.id)).size, 3);
+});
+
+test('catacombs have back walls everywhere; the hub street has open sky', () => {
+  for (const r of world.rooms.filter(r => r.zone === 'catacombs')) {
+    for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) {
+      if (!isSolid(world.get(x, y))) assert.notEqual(world.getWall(x, y), WALL.NONE, `${r.id} ${x},${y}`);
+    }
+  }
+  const st = world.rooms.find(r => r.id === 'hub-street');
+  let sky = 0;
+  for (let y = st.y0; y <= st.y1; y++) for (let x = st.x0; x <= st.x1; x++) if (world.get(x, y) === TILE.AIR && world.getWall(x, y) === WALL.NONE) sky++;
+  assert.ok(sky > 200);
+});
+
+test('spawns: enemies in catacombs, a boss in the arena, the lamplighter in the hub', () => {
+  const kinds = new Set(world.spawns.map(s => s.kind));
+  for (const k of ['flyer', 'crawler', 'spitter', 'boss']) assert.ok(kinds.has(k), k);
+  assert.ok(world.spawns.filter(s => s.kind !== 'boss').every(s => !isSolid(world.get(s.x, s.y))));
+  assert.equal(world.roomAt(...xy(world.spawns.find(s => s.kind === 'boss'))).id, 'cat-boss');
+  assert.equal(world.roomAt(...xy(world.npcs[0])).zone, 'hub');
+});
+const xy = (o) => [o.x, o.y];
+
+test('deterministic for a seed', () => {
+  const a = new World(7), b = new World(7);
+  assert.deepEqual(a.fg, b.fg);
+  assert.deepEqual(a.wall, b.wall);
 });
