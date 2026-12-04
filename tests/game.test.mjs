@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Game, tileOf, DARK_BASE } from '../src/game.js';
+import { Game, tileOf, DARK_BASE, DARK_ACCEL, MAX_GAP, ENERGY_DECAY, LANTERN_ENERGY } from '../src/game.js';
 import { isSolid } from '../src/world.js';
 
 const mem = () => { let v = 0; return { get: () => v, set: (x) => { v = x; } }; };
@@ -45,6 +45,7 @@ test('wind puts out lanterns in its band', () => {
 
 test('darkness rises; lit lanterns near its edge slow it, not below 30%', () => {
   const g = new Game(5, mem());
+  g.started = true; g.darkTile = 0;
   g.player.y = -2000; // far above
   const near = () => g.world.lanterns.filter(l => l.y >= g.darkTile && l.y <= g.darkTile + 10);
   for (const l of g.world.lanterns) l.lit = false;
@@ -61,7 +62,7 @@ test('darkness rises; lit lanterns near its edge slow it, not below 30%', () => 
 test('darkness speeds up over time', () => {
   const g = new Game(5, mem()); g.time = 100;
   for (const l of g.world.lanterns) l.lit = false;
-  assert.ok(Math.abs(g.darkSpeed() - (DARK_BASE + 0.2)) < 1e-9);
+  assert.ok(Math.abs(g.darkSpeed() - (DARK_BASE + 10 * DARK_ACCEL)) < 1e-9);
 });
 
 test('darkness touching the player ends the game and saves best', () => {
@@ -71,7 +72,7 @@ test('darkness touching the player ends the game and saves best', () => {
   g.lanternScore = 30; g.maxHeight = 12;
   g.darkTile = tileOf(g.player.x, g.player.y)[1] + 1;
   g.update(1 / 60);
-  assert.equal(g.state, 'over'); assert.equal(over, 1);
+  assert.equal(g.state, 'over'); assert.equal(over, 1); assert.equal(g.overReason, 'dark');
   assert.equal(st.get(), 42); assert.equal(g.best, 42);
   g.update(1 / 60); assert.equal(over, 1);
 });
@@ -88,4 +89,43 @@ test('lanterns above the street start unlit, street ones lit', () => {
   const g = new Game(8, mem());
   assert.ok(g.world.lanterns.filter(l => l.y > 6).every(l => !l.lit));
   assert.ok(g.world.lanterns.filter(l => l.y <= 6).every(l => l.lit));
+});
+
+test('nothing threatens the player before the first touch', () => {
+  const g = new Game(9, mem());
+  const d0 = g.darkTile, e0 = g.energy;
+  run(g, 5);
+  assert.equal(g.darkTile, d0); assert.equal(g.energy, e0); assert.equal(g.state, 'play');
+  g.input(g.player.x, g.player.y - 50, true); g.update(1 / 60);
+  assert.equal(g.started, true);
+});
+
+test('darkness is fast enough to matter: rises at least 2 tiles/s', () => {
+  assert.ok(DARK_BASE >= 2);
+});
+
+test('darkness never falls more than MAX_GAP tiles behind the player', () => {
+  const g = new Game(10, mem());
+  g.started = true;
+  g.player.y = -(200 + 1) * 8; // teleport far up
+  g.update(1 / 60);
+  for (let i = 0; i < 120; i++) g.update(1 / 60);
+  const gap = tileOf(g.player.x, g.player.y)[1] - g.darkTile;
+  assert.ok(gap <= MAX_GAP + 0.5, `gap ${gap}`);
+});
+
+test('the flame fades over time, lanterns refill it, empty flame ends the game', () => {
+  const g = new Game(11, mem());
+  g.started = true; g.darkPaused = true;
+  run(g, 2);
+  assert.ok(Math.abs(g.energy - (1 - 2 * ENERGY_DECAY)) < 0.02);
+  g.energy = 0.3;
+  const l = g.world.lanterns.find(l => l.y > 2); l.lit = false;
+  g.player.x = l.x * 8 + 4; g.player.y = -(l.y + 1) * 8 + 4;
+  g.update(1 / 60);
+  assert.ok(g.energy > 0.3 + LANTERN_ENERGY - 0.01);
+  assert.ok(g.energy <= 1);
+  let over = 0; g.onOver = () => over++;
+  g.energy = 0.001; g.update(1 / 10);
+  assert.equal(g.state, 'over'); assert.equal(g.overReason, 'out'); assert.equal(over, 1);
 });

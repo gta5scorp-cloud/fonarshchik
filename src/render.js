@@ -53,9 +53,12 @@ export class Lighting {
 
   // extra: [{x,y (world px), rgb:[0..1], r: glow radius px}] for moving lights (firefly, sparks)
   update(world, cam, viewW, viewH, t, extra = []) {
-    const top = Math.floor(-cam.y / TS) + MARGIN, bot = Math.floor(-(cam.y + viewH) / TS) - MARGIN;
-    const h = top - bot + 1, w = WORLD_W;
+    // constant map height: a height that changed with the camera's sub-tile offset
+    // used to reallocate the maps and drop the moon light for a frame (screen flicker)
+    const h = Math.ceil(viewH / TS) + 2 + 2 * MARGIN, w = WORLD_W;
+    const top = Math.floor(-cam.y / TS) + MARGIN, bot = top - h + 1;
     if (!this.map || this.map.h !== h) {
+      this.moonKey = null;
       this.map = new LightMap(w, h); this.pts = new LightMap(w, h);
       this.canvas.width = this.wash.width = w; this.canvas.height = this.wash.height = h;
       this.img = this.ctx.createImageData(w, h); this.wimg = this.wctx.createImageData(w, h);
@@ -112,13 +115,30 @@ export class Lighting {
   }
 
   // Multiply the (opaque) tile scene by light, keep its alpha, add colour wash.
-  apply(sceneCtx, cam, maskCanvas) {
+  // smooth: moving lights [{x,y,rgb,r}] drawn as soft gradients at pixel precision
+  // (putting them in the tile map made the light jump a whole tile at a time).
+  apply(sceneCtx, cam, maskCanvas, smooth = []) {
     const x = Math.round(-cam.x), y = Math.round(-(this.top + 1) * TS - cam.y);
     const W = this.canvas.width * TS, H = this.canvas.height * TS;
+    const vw = sceneCtx.canvas.width, vh = sceneCtx.canvas.height;
+    if (!this.lb || this.lb.width !== vw || this.lb.height !== vh) { this.lb = mk(vw, vh); this.lbc = this.lb.getContext('2d'); }
+    const lc = this.lbc;
+    lc.save();
+    lc.globalCompositeOperation = 'copy'; lc.imageSmoothingEnabled = true;
+    lc.drawImage(this.canvas, x, y, W, H);
+    lc.globalCompositeOperation = 'lighter';
+    for (const s of smooth) {
+      const sx = s.x - cam.x, sy = s.y - cam.y;
+      const g = lc.createRadialGradient(sx, sy, 0, sx, sy, s.r);
+      const c = s.rgb.map(v => Math.min(255, v * 255) | 0).join(',');
+      g.addColorStop(0, `rgba(${c},1)`); g.addColorStop(0.35, `rgba(${c},0.55)`); g.addColorStop(1, `rgba(${c},0)`);
+      lc.fillStyle = g; lc.fillRect(sx - s.r, sy - s.r, s.r * 2, s.r * 2);
+    }
+    lc.restore();
     sceneCtx.save();
     sceneCtx.imageSmoothingEnabled = true;
     sceneCtx.globalCompositeOperation = 'multiply';
-    sceneCtx.drawImage(this.canvas, x, y, W, H);
+    sceneCtx.drawImage(this.lb, 0, 0);
     sceneCtx.globalCompositeOperation = 'lighter';
     sceneCtx.globalAlpha = 0.32;
     sceneCtx.drawImage(this.wash, x, y, W, H);

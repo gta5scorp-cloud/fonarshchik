@@ -58,6 +58,7 @@ function setupTitle() {
 
 function startGame() {
   game = new Game(newSeed(), storage);
+  powerT = 0; hint = null;
   world = game.world;
   renderer = new SceneRenderer(world);
   mode = 'play';
@@ -109,6 +110,31 @@ document.addEventListener('visibilitychange', () => {
   else sound.resume();
 });
 
+// ---------- tutorial ----------
+let tutDone = false; try { tutDone = localStorage.getItem('fonar.tut') === '1'; } catch { }
+let hint = null, powerT = 0;
+function nearestLantern() {
+  const p = game.player; let best = null, bd = 1e9;
+  for (const l of world.lanterns) {
+    if (l.lit) continue;
+    const lx = l.x * TS + 4, ly = -(l.y + 1) * TS + 4;
+    if (ly > p.y + 24 || ly > game.darkY - 8) continue; // only ahead / reachable
+    const d = Math.hypot(lx - p.x, (ly - p.y) * 0.8);
+    if (d < bd) { bd = d; best = [lx - cam.x, ly - cam.y]; }
+  }
+  return best;
+}
+function computeHint() {
+  if (!game.started) return { key: tutDone ? 'go' : 'touch' };
+  if (!tutDone) {
+    if (game.lanternScore === 0) return { key: game.time > 1 ? 'lantern' : null, arrow: nearestLantern() };
+    if (powerT === 0) powerT = game.time;
+    if (game.time - powerT < 4) return { key: 'power' };
+    tutDone = true; try { localStorage.setItem('fonar.tut', '1'); } catch { }
+  }
+  return game.energy < 0.35 ? { arrow: nearestLantern() } : null;
+}
+
 // ---------- loop ----------
 let last = performance.now();
 function frame(now) {
@@ -141,7 +167,8 @@ function frame(now) {
     const targetY = Math.min(p.y - view.h * 0.58, game.darkY - view.h + 46);
     cam.y += (targetY - cam.y) * Math.min(1, dt * 4);
     const [, pty] = [0, Math.floor(-p.y / TS)];
-    state = { player: mode === 'over' ? null : p, darkY: game.darkY, wind: game.windAt(pty) };
+    state = { player: mode === 'over' ? null : p, darkY: game.darkY, wind: game.windAt(pty), energy: game.energy };
+    hint = mode === 'play' ? computeHint() : null;
     for (const w of game.winds) {
       if (Math.random() < dt * 30) renderer.ps.emit('wind', w.x - w.dir * Math.random() * 60, -(w.y + 1) * TS + (Math.random() - 0.5) * w.half * 2 * TS, 1, { override: { vx: w.dir * (150 + Math.random() * 80) } });
     }
@@ -160,7 +187,7 @@ function frame(now) {
       ctx.restore();
     }
   }
-  if (sceneParam !== 'shot') ui.draw(ctx, mode, view, t, { game, best: game ? game.best : bestCached, muted: sound.muted, overTime });
+  if (sceneParam !== 'shot') ui.draw(ctx, mode, view, t, { game, hint, best: game ? game.best : bestCached, muted: sound.muted, overTime });
 
   sctx.imageSmoothingEnabled = false;
   sctx.drawImage(buf, 0, 0, screen.width, screen.height);

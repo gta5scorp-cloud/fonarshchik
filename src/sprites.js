@@ -101,7 +101,15 @@ export function drawDecor(ctx, world, cam, view, t, pass, wind = 0) {
     if (pass === 'base') {
       if (hang) { ctx.fillStyle = css(IRON.I); ctx.fillRect(px + 3, py, 1, 2); }
       if (!l.lit) ctx.drawImage(lanternSprite(l.color, false, 0), px + sw, py + (hang ? 1 : -4));
-    } else if (l.lit) {
+    } else if (!l.lit) {
+      // unlit lanterns twinkle so they read as targets
+      const a = 0.5 + 0.45 * Math.sin(t * 4 + l.t * 5);
+      const cx = px + sw + 3, cy = py + (hang ? 1 : -4) + 4, r = 5 + Math.round(a * 2);
+      ctx.fillStyle = `rgba(255,236,170,${a})`;
+      ctx.fillRect(cx, cy - r, 1, 3); ctx.fillRect(cx, cy + r - 2, 1, 3); ctx.fillRect(cx - r, cy, 3, 1); ctx.fillRect(cx + r - 2, cy, 3, 1);
+      ctx.fillStyle = `rgba(255,220,140,${a * 0.5})`;
+      ctx.fillRect(cx - 1, cy - 2, 3, 5); ctx.fillRect(cx - 2, cy - 1, 5, 3);
+    } else {
       const flick = Math.floor((Math.sin(t * 11 + l.t * 9) + 1) * 1.5);
       ctx.drawImage(lanternSprite(l.color, true, flick), px + sw, py + (hang ? 1 : -4));
     }

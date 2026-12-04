@@ -1,5 +1,5 @@
 // Offline cache: everything the game needs. Bump VERSION on every release.
-const VERSION = 'fonar-v1';
+const VERSION = 'fonar-v2';
 const FILES = [
   './',
   './index.html',

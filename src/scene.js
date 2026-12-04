@@ -27,8 +27,10 @@ export class SceneRenderer {
   }
 
   // state: { player:{x,y} | null (world px), darkY: world px of darkness surface | null, wind: -1..1 }
-  render(ctx, cam, view, t, dt, state) {
+  render(ctx, camIn, view, t, dt, state) {
     const { world, sc, mc, ps } = this;
+    // one integer camera for every layer, so nothing drifts a pixel against anything else
+    const cam = { x: Math.round(camIn.x), y: Math.round(camIn.y) };
 
     const wind = state.wind || 0;
     if (this.scene.width !== view.w || this.scene.height !== view.h) this.resize(view.w, view.h);
@@ -48,9 +50,14 @@ export class SceneRenderer {
     ps.draw(sc, cam, 'base');
     mc.clearRect(0, 0, view.w, view.h); mc.drawImage(this.scene, 0, 0);
     const extra = [...garlandLights(world, cam, view, t), ...ps.lights()];
-    if (state.player) extra.push({ x: state.player.x, y: state.player.y, rgb: [1, 0.86, 0.55], r: 26 });
+    const smooth = [];
+    if (state.player) {
+      const e = state.energy == null ? 1 : 0.35 + 0.65 * state.energy;
+      extra.push({ x: state.player.x, y: state.player.y, rgb: [1 * e, 0.86 * e, 0.55 * e], r: Math.round(16 + 10 * e), noMap: true });
+      smooth.push({ x: state.player.x, y: state.player.y, rgb: [0.95 * e, 0.8 * e, 0.5 * e], r: 30 + 26 * e });
+    }
     this.lighting.update(world, cam, view.w, view.h, t, extra);
-    this.lighting.apply(sc, cam, this.mask);
+    this.lighting.apply(sc, cam, this.mask, smooth);
     ctx.drawImage(this.scene, 0, 0);
     drawDecor(ctx, world, cam, view, t, 'emit', wind);
     this.lighting.drawGlows(ctx, cam);

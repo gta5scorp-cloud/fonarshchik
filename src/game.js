@@ -3,8 +3,11 @@ import { World, WORLD_W, isSolid } from './world.js';
 import { makeRng } from './rng.js';
 
 export const TS = 8;
-export const DARK_BASE = 0.6;        // tiles per second
-export const DARK_ACCEL = 0.02;      // + per 10 s
+export const DARK_BASE = 2.2;        // tiles per second
+export const DARK_ACCEL = 0.15;      // + per 10 s
+export const MAX_GAP = 24;           // tiles: the darkness never falls further behind (stays on screen)
+export const ENERGY_DECAY = 0.05;    // flame lost per second (20 s from full to out)
+export const LANTERN_ENERGY = 0.3;   // flame gained per lit lantern
 export const MAX_SPEED = 110;        // px/s
 export const LIGHT_RADIUS = 12;      // px (1.5 tiles)
 const R = 3;                         // player collision half-size, px
@@ -24,8 +27,11 @@ export class Game {
     this.target = null;
     this.state = 'play';
     this.time = 0;
-    this.darkTile = -5;
+    this.darkTile = -12;  // a few seconds of head start
     this.darkPaused = false;
+    this.started = false;   // the run begins with the first touch
+    this.energy = 1;
+    this.overReason = null;
     this.lanternScore = 0;
     this.maxHeight = 0;
     this.best = storage.get() || 0;
@@ -43,7 +49,7 @@ export class Game {
     for (const l of this.world.lanterns) if (!l.seen) { l.seen = true; if (l.y > 6) l.lit = false; }
   }
 
-  input(x, y, down) { this.target = down ? { x, y } : null; }
+  input(x, y, down) { this.target = down ? { x, y } : null; if (down) this.started = true; }
 
   darkSpeed() {
     const base = DARK_BASE + DARK_ACCEL * Math.floor(this.time / 10);
@@ -74,8 +80,8 @@ export class Game {
 
   update(dt) {
     if (this.state !== 'play') return;
-    this.time += dt;
     const p = this.player;
+    if (this.started) this.time += dt;
 
     // --- flight ---
     if (this.target) {
@@ -101,12 +107,13 @@ export class Game {
       const lx = l.x * TS + 4, ly = -(l.y + 1) * TS + 4;
       if (Math.hypot(lx - p.x, ly - p.y) < LIGHT_RADIUS) {
         l.lit = true; this.lanternScore += 10;
+        this.energy = Math.min(1, this.energy + LANTERN_ENERGY);
         if (this.onLight) this.onLight(l);
       }
     }
 
     // --- wind ---
-    this.windTimer -= dt;
+    if (this.started) this.windTimer -= dt;
     if (this.windTimer <= 0) {
       const interval = Math.max(2.5, 8 - this.time / 25);
       this.windTimer = interval * (0.75 + this.rng() * 0.5);
@@ -123,7 +130,12 @@ export class Game {
     this.winds = this.winds.filter(w => w.x > -40 && w.x < WORLD_W * TS + 40);
 
     // --- darkness ---
-    if (!this.darkPaused) this.darkTile += this.darkSpeed() * dt;
+    if (!this.darkPaused && this.started) {
+      this.darkTile += this.darkSpeed() * dt;
+      const lag = tileOf(p.x, p.y)[1] - MAX_GAP - this.darkTile;
+      if (lag > 0) this.darkTile += Math.max(lag * Math.min(1, dt * 3), Math.min(lag, 12 * dt));
+    }
+    if (this.started) this.energy = Math.max(0, this.energy - ENERGY_DECAY * dt);
 
     // --- world streaming & score ---
     const [, ty] = tileOf(p.x, p.y);
@@ -132,8 +144,9 @@ export class Game {
     this._markNew();
     this.world.unloadBelow(Math.floor(this.darkTile) - 48);
 
-    if (p.y > this.darkY) {
-      this.state = 'over';
+    const reason = p.y > this.darkY ? 'dark' : (this.started && this.energy <= 0 ? 'out' : null);
+    if (reason) {
+      this.state = 'over'; this.overReason = reason;
       if (this.score > this.best) { this.best = this.score; this.storage.set(this.best); }
       if (this.onOver) this.onOver();
     }
