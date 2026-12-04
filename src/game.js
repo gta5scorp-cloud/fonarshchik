@@ -8,6 +8,7 @@ import { makeRng } from './rng.js';
 import { LINES, SHOP } from './dialogue.js';
 
 const TS = 8, TOUCH = 10, ACTIVE = 380;
+export const FLASH_R = 64, FLASH_DMG = 3, FLASH_CD = 4;
 const center = (o) => ({ x: o.x * TS + 4, y: -(o.y + 1) * TS + 4 });
 const key = (x, y) => x + ',' + y;
 
@@ -95,8 +96,28 @@ export class Game {
     p.sparks -= item.price; this.bought.add(id);
     if (id === 'map') this.knownMap = true;
     if (id === 'shard') this._gainShard();
+    if (id === 'flash') { this.player.abilities.add('flash'); this.say('flashGot'); }
     this.events.push({ type: 'buy', id });
     this.save();
+    return true;
+  }
+
+  // Вспышка: a burst of light that burns shadows within reach and snuffs hostile shots
+  _flash() {
+    const p = this.player;
+    if (!p.abilities.has('flash') || this.flashCd > 0) return false;
+    this.flashCd = FLASH_CD;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
+      if (d > FLASH_R) continue;
+      e.hp -= FLASH_DMG; e.flash = 0.2; e.kx = dx / (d || 1) * 120; e.ky = dy / (d || 1) * 120;
+      if (e.hp <= 0) { e.alive = false; this.combat.drop(e); if (this.combat.onKill) this.combat.onKill(e); }
+    }
+    const b = this.boss;
+    if (b && b.alive && b.active && Math.hypot(b.x - p.x, b.y - p.y) < FLASH_R + b.r) b.onHit(FLASH_DMG * 2);
+    this.combat.shots = this.combat.shots.filter(s => !(s.hostile && Math.hypot(s.x - p.x, s.y - p.y) < FLASH_R));
+    this.events.push({ type: 'flash', x: p.x, y: p.y });
     return true;
   }
 
@@ -136,6 +157,8 @@ export class Game {
   update(dt, input = {}) {
     if (this.dialogue) return;
     const p = this.player, w = this.world;
+    this.flashCd = Math.max(0, (this.flashCd || 0) - dt);
+    if (input.flash) this._flash();
     const dashTo = input.dash || (input.tap && { x: input.tap.x - p.x, y: input.tap.y - p.y });
     if (dashTo && p.dash(dashTo.x, dashTo.y)) this.events.push({ type: 'dash' });
     // the stick sets a point ahead of the flame; full tilt = full speed, half tilt = half speed

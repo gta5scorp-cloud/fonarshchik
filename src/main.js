@@ -42,7 +42,7 @@ resize();
 const sound = new Sound();
 const ui = new UI();
 const joy = new Joystick();
-let dashQueued = null, dashPid = null, dashPressT = -9;
+let flashQueued = false, dashQueued = null, dashPid = null, dashPressT = -9;
 const cam = { x: 0, y: 0 };
 let mode = 'title', game = null, renderer = null, t = 0;
 let confirm = false, banner = null, toast = null, shopMsg = null, flash = 0, shake = 0, deathFade = 0;
@@ -118,6 +118,7 @@ screen.addEventListener('pointerdown', (e) => {
   const [bx, by] = toBuf(e);
   if (mode !== 'play') { act(ui.hit(bx, by, mode, view, { confirm })); return; }
   if (act(ui.hit(bx, by, mode, view))) return;
+  if (game.player.abilities.has('flash') && ui.onFlash(bx, by, view)) { flashQueued = true; return; }
   if (game.player.abilities.has('dash') && ui.onDash(bx, by, view)) {
     dashPid = e.pointerId; dashPressT = t;
     const v = joy.active && (joy.vec.x || joy.vec.y) ? joy.vec : joy.last;
@@ -174,6 +175,9 @@ function handleEvents() {
       case 'ability': sound.play('ability'); break;
       case 'break': sound.play('break'); { const p = wpx(e); ps.emit('burst', p.x, p.y, 8, { c: [170, 110, 60] }); } shake = Math.max(shake, 0.12); break;
       case 'dash': sound.play('dash'); break;
+      case 'flash': sound.play('great'); flash = 0.45; shake = Math.max(shake, 0.2);
+        for (let a = 0; a < 40; a++) ps.emit('burst', e.x + Math.cos(a / 40 * 6.283) * 8, e.y + Math.sin(a / 40 * 6.283) * 8, 1, { c: [255, 240, 170], override: { vx: Math.cos(a / 40 * 6.283) * 160, vy: Math.sin(a / 40 * 6.283) * 160 } });
+        break;
       case 'hurt': sound.play('hurt'); shake = Math.max(shake, 0.25); break;
       case 'buy': break;
     }
@@ -235,8 +239,8 @@ function frame(now) {
   flash = Math.max(0, flash - dt); shake = Math.max(0, shake - dt); deathFade = Math.max(0, deathFade - dt * 0.8);
 
   if (mode === 'play') {
-    const input = { stick: joy.vec, dash: dashQueued };
-    dashQueued = null;
+    const input = { stick: joy.vec, dash: dashQueued, flash: flashQueued };
+    dashQueued = null; flashQueued = false;
     game.update(dt, input);
     if (game.player.dashing) renderer.ps.emit('trail', game.player.x, game.player.y, 3, { c: [255, 230, 160] });
     handleEvents();

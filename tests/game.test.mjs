@@ -171,3 +171,23 @@ test('a flame embedded in a solid tile can still move out of it', () => {
   go(g, 30, { stick: { x: 0, y: 1 } });
   assert.ok(p.y - y0 > 4);
 });
+
+test('Вспышка: bought for 80, hits every shadow nearby, clears hostile shots, then cools down', () => {
+  const g = new Game(1, mem());
+  go(g);
+  g.player.sparks = 100;
+  assert.equal(g.buy('flash'), true); assert.ok(g.player.abilities.has('flash')); assert.equal(g.player.sparks, 20);
+  const p = g.player;
+  const near = { ...g.enemies[0], x: p.x + 30, y: p.y, hp: 3, alive: true, frozen: true };
+  const far = { ...g.enemies[1], x: p.x + 200, y: p.y, hp: 3, alive: true, frozen: true };
+  g.enemies = [near, far];
+  g.combat.spawnHostile(p.x + 20, p.y, 0, 0, false);
+  go(g, 1, { flash: true });
+  assert.equal(near.alive, false, 'near shadow destroyed');
+  assert.equal(far.hp, 3, 'far shadow untouched');
+  assert.equal(g.combat.shots.filter(s => s.hostile).length, 0);
+  assert.ok(g.events.length >= 0 && g.flashCd > 0);
+  const n = { ...near, alive: true, hp: 3 }; g.enemies.push(n);
+  go(g, 1, { flash: true });
+  assert.equal(n.hp, 3, 'cooldown blocks a second flash');
+});

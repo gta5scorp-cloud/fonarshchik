@@ -75,6 +75,8 @@ export class UI {
     const bot = view.h - (view.safeBot || 0);
     return { x: view.w - 34, y: bot - 40, r: 17 };
   }
+  flashButton(view) { const d = this.dashButton(view); return { x: d.x - 4, y: d.y - 44, r: 14 }; }
+  onFlash(x, y, view) { const b = this.flashButton(view); return Math.hypot(x - b.x, y - b.y) < b.r + 10; }
   // generous hit area: the whole lower-right corner around the button
   onDash(x, y, view) {
     const b = this.dashButton(view);
@@ -90,6 +92,14 @@ export class UI {
       // a faint resting stick shows new players where the thumb goes
       put(ctx, disc(24, 'rgba(30,14,54,0.2)', 'rgba(200,150,255,0.3)', true), 44, bot - 52);
       put(ctx, disc(9, 'rgba(255,190,100,0.3)', 'rgba(255,240,200,0.4)'), 44, bot - 52);
+    }
+    if (g.player.abilities.has('flash')) { // the sun button
+      const b = this.flashButton(view), ready = !(g.flashCd > 0);
+      put(ctx, disc(b.r, ready ? 'rgba(90,60,20,0.6)' : 'rgba(30,14,44,0.5)', ready ? 'rgba(255,240,150,0.95)' : 'rgba(120,90,140,0.7)'), b.x, b.y);
+      ctx.fillStyle = ready ? 'rgb(255,230,120)' : 'rgb(140,120,160)';
+      ctx.fillRect(b.x - 2, b.y - 2, 5, 5);
+      for (let a = 0; a < 8; a++) { const r = 5 + (ready && Math.floor(t * 4) % 2 ? 1 : 0); ctx.fillRect(Math.round(b.x + Math.cos(a * 0.785) * r), Math.round(b.y + Math.sin(a * 0.785) * r), 1, 1); }
+      if (!ready) { const k = g.flashCd / 4; ctx.fillStyle = 'rgba(10,4,20,0.55)'; ctx.fillRect(b.x - 10, Math.round(b.y - 10 + 20 * (1 - k)), 20, Math.round(20 * k)); }
     }
     if (g.player.abilities.has('dash')) {
       const b = this.dashButton(view), p = g.player;
@@ -240,7 +250,7 @@ export class UI {
 
   shop(ctx, view, t, s, g, cx) {
     ctx.fillStyle = 'rgba(8,3,20,0.5)'; ctx.fillRect(0, 0, view.w, view.h);
-    const w = Math.min(view.w - 16, 230), h = 140, x = cx - w / 2, y = Math.floor(view.h * 0.5 - h / 2);
+    const w = Math.min(view.w - 16, 230), h = 170, x = cx - w / 2, y = Math.floor(view.h * 0.5 - h / 2);
     panel(ctx, x, y, w, h, true);
     drawText(ctx, 'ЛАВКА ФОНАРЩИКА', cx, y + 8, { color: GOLD, align: 'center' });
     sparkIcon(ctx, cx - 14, y + 22, t);
@@ -258,7 +268,7 @@ export class UI {
         this.rects['buy-' + it.id] = [bx, iy, bw, 16];
       }
     });
-    if (s.shopMsg && s.shopMsg.t < 1.5) drawText(ctx, s.shopMsg.text, cx, y + 102, { color: s.shopMsg.ok ? GOLD : RED, align: 'center' });
+    if (s.shopMsg && s.shopMsg.t < 1.5) drawText(ctx, s.shopMsg.text, cx, y + 132, { color: s.shopMsg.ok ? GOLD : RED, align: 'center' });
     this.rects.leave = button(ctx, 'УЙТИ', cx, y + h - 24);
   }
 
