@@ -129,7 +129,7 @@ export class Lighting {
     for (const e of extra) {
       const tx = Math.floor(e.x / TS), ty = Math.floor(-e.y / TS);
       if (!e.noMap) L.addSource(tx - left, top - ty, e.rgb);
-      glows.push(e);
+      if (!e.noGlow) glows.push(e);
     }
     const solid = (col, row) => isSolid(world.get(left + col, top - row));
     if (moonDirty) M.propagate(solid);

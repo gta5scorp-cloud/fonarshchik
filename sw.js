@@ -1,16 +1,16 @@
 // Offline cache: everything the game needs. Bump VERSION on every release.
-const VERSION = 'fonar-v2';
+const VERSION = 'fonar-v3';
 const FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon-180.png',
   './icons/icon-512.png',
+  './src/actors-art.js',
   './src/audio.js',
   './src/combat.js',
   './src/background.js',
   './src/boss.js',
-  './src/darkness.js',
   './src/dialogue.js',
   './src/enemies.js',
   './src/enemy-art.js',

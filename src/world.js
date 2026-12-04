@@ -24,7 +24,7 @@ export const isSolid = (t) => (t >= 1 && t <= 8) || t === 10 || t === 11;
 export class World {
   constructor(seed = 1) {
     this.seed = seed;
-    this.version = 0;
+    this.version = 0; this.dirty = [];
     this.lanterns = []; this.decor = []; this.spawns = []; this.items = []; this.npcs = []; this.gates = [];
     const cxs = ROOMS.flatMap(r => [r.cx, r.cx + r.w - 1]), cys = ROOMS.flatMap(r => [r.cy, r.cy + r.h - 1]);
     this.cxMin = Math.min(...cxs); this.cyMin = Math.min(...cys);
@@ -49,7 +49,7 @@ export class World {
   idx(x, y) { return (y - this.yMin) * this.W + x; }
   get(x, y) { return this.inside(x, y) ? this.fg[this.idx(x, y)] : TILE.STONE; }
   getWall(x, y) { return this.inside(x, y) ? this.wall[this.idx(x, y)] : WALL.STONE; }
-  set(x, y, t) { if (this.inside(x, y)) { this.fg[this.idx(x, y)] = t; this.version++; } }
+  set(x, y, t) { if (this.inside(x, y)) { this.fg[this.idx(x, y)] = t; this.version++; this.dirty.push(x, y); } }
   setWall(x, y, w) { if (this.inside(x, y)) this.wall[this.idx(x, y)] = w; }
   roomAt(x, y) { return this.rooms.find(r => x >= r.X0 && x <= r.X1 && y >= r.Y0 && y <= r.Y1) || null; }
   chunkKey(cx, cy) { return cx + ',' + cy; }
@@ -90,7 +90,7 @@ export class World {
       const rng = makeRng(S * 53 + hashStr(r.id));
       decorate(this, r, rng);
     }
-    this.version = 0;
+    this.version = 0; this.dirty = [];
   }
 
   // tunnel 5 tiles wide through the rock between two neighbouring rooms
