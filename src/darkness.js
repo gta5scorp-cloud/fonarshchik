@@ -27,7 +27,11 @@ export class Darkness {
     if (sy - 40 > Hs) return;
     const y0 = Math.max(0, sy - 40 - HAZE), y1 = Math.min(Hs, sy + BAND);
     const h = y1 - y0;
-    if (h > 0) {
+    this.frame = (this.frame || 0) + 1;
+    const reuse = this.cv && this.cv.width === W && this.cv.height === h && this.lastY0 === y0 && (this.frame & 1);
+    if (h > 0 && reuse) ctx.drawImage(this.cv, 0, y0);
+    else if (h > 0) {
+      this.lastY0 = y0;
       if (!this.img || this.img.width !== W || this.img.height !== h) this.img = ctx.createImageData(W, h);
       const d = this.img.data; d.fill(0);
       for (let x = 0; x < W; x++) {

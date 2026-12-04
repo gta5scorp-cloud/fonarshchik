@@ -25,7 +25,7 @@ export class LightMap {
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return this.amb.slice();
     const i = y * this.w + x; return [this.r[i], this.g[i], this.b[i]];
   }
-  propagate(isSolid) {
+  propagate(isSolid, iterations = 2) {
     const { w, h, r, g, b, decay } = this;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) decay[y * w + x] = isSolid(x, y) ? SOLID_DECAY : AIR_DECAY;
     const relax = (i, j, diag) => {
@@ -33,7 +33,7 @@ export class LightMap {
       const vr = r[j] * d, vg = g[j] * d, vb = b[j] * d;
       if (vr > r[i]) r[i] = vr; if (vg > g[i]) g[i] = vg; if (vb > b[i]) b[i] = vb;
     };
-    for (let it = 0; it < 2; it++) {
+    for (let it = 0; it < iterations; it++) {
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const i = y * w + x;
         if (x > 0) relax(i, i - 1, false);

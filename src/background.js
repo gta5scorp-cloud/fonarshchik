@@ -240,7 +240,8 @@ export class Background {
     }
     ctx.globalAlpha = 1;
     // aurora
-    this._aurora(t);
+    this.af = (this.af || 0) + 1;
+    if (this.af & 1) this._aurora(t);
     ctx.globalCompositeOperation = 'lighter';
     ctx.drawImage(this.aur, 0, Math.floor(h * 0.05));
     ctx.globalCompositeOperation = 'source-over';

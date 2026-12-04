@@ -26,6 +26,13 @@ export function art(id, rows, key) {
   return c;
 }
 
+const spriteCache = new Map();
+function cached(key, w, h, fn) {
+  let c = spriteCache.get(key);
+  if (!c) { c = mk(w, h); fn(c.getContext('2d')); spriteCache.set(key, c); }
+  return c;
+}
+
 const IRON = { o: [40, 34, 56], I: [62, 54, 86], i: [120, 110, 150], h: [170, 160, 200] };
 
 const LANTERN_ROWS = [
@@ -149,26 +156,26 @@ function drawMushroom(ctx, x, y, d, t, pass) {
   }
   const pulse = 0.8 + 0.2 * Math.sin(t * 2 + d.v * 20);
   const top = base - sh - ch + 1;
-  for (let j = 0; j < ch; j++) {
-    const w = cw - (ch - 1 - j) * 2;
-    ctx.fillStyle = css(shade(H[j === 0 ? 3 : 2], pulse)); ctx.fillRect(cx - (w >> 1), top + j, w, 1);
-  }
-  ctx.fillStyle = css(H[1]); ctx.fillRect(cx - (cw >> 1), top + ch, cw, 1);
-  ctx.fillStyle = css(WHITE); ctx.fillRect(cx - 1, top + 1, 1, 1); if (big) ctx.fillRect(cx + 2, top + 2, 1, 1);
+  const spr = cached(`mush:${d.hue}:${big}`, cw, ch + 1, (g) => {
+    for (let j = 0; j < ch; j++) { const w = cw - (ch - 1 - j) * 2; g.fillStyle = css(H[j === 0 ? 3 : 2]); g.fillRect((cw >> 1) - (w >> 1), j, w, 1); }
+    g.fillStyle = css(H[1]); g.fillRect(0, ch, cw, 1);
+    g.fillStyle = css(WHITE); g.fillRect((cw >> 1) - 1, 1, 1, 1); if (big) g.fillRect((cw >> 1) + 2, Math.min(ch - 1, 2), 1, 1);
+  });
+  ctx.globalAlpha = pulse; ctx.drawImage(spr, cx - (cw >> 1), top); ctx.globalAlpha = 1;
 }
 
 function drawCrystal(ctx, x, y, d, t, pass) {
   if (pass !== 'emit') return;
   const H = MUSHROOM_HUES[d.hue], left = d.side === 0;
   const pulse = 0.75 + 0.25 * Math.sin(t * 1.5 + d.v * 30);
-  const shards = [[0, 5, 0], [2, 4, -1], [4, 3, 1]];
-  for (const [o, len, dy] of shards) {
-    for (let k = 0; k < len; k++) {
-      const xx = left ? x + k : x + 7 - k, yy = y + 4 + dy + o - Math.floor(k * 0.7) - 1;
-      ctx.fillStyle = css(shade(H[k === len - 1 ? 3 : 2], pulse)); ctx.fillRect(xx, yy, 1, 2);
-      ctx.fillStyle = css(shade(H[1], pulse)); ctx.fillRect(xx, yy + 2, 1, 1);
+  const spr = cached(`cry:${d.hue}:${left}`, 8, 12, (g) => {
+    for (const [o, len, dy] of [[0, 5, 0], [2, 4, -1], [4, 3, 1]]) for (let k = 0; k < len; k++) {
+      const xx = left ? k : 7 - k, yy = 6 + dy + o - Math.floor(k * 0.7) - 1;
+      g.fillStyle = css(H[k === len - 1 ? 3 : 2]); g.fillRect(xx, yy, 1, 2);
+      g.fillStyle = css(H[1]); g.fillRect(xx, yy + 2, 1, 1);
     }
-  }
+  });
+  ctx.globalAlpha = pulse; ctx.drawImage(spr, x, y - 2); ctx.globalAlpha = 1;
 }
 
 function drawSign(ctx, x, y, d, t, wind) {
@@ -194,14 +201,17 @@ function drawGarland(ctx, world, d, P, t, pass, wind) {
   while (R > L && isSolid(world.get(R, d.y))) R--;
   const [x0, y0] = P(L, d.y), [x1] = P(R, d.y);
   const span = x1 + TS - x0, sag = d.sag * TS;
+  if (pass === 'base') ctx.fillStyle = 'rgb(40,30,50)';
+  else if (x0 > 400 || y0 < -60 || y0 > 1200) return;
   for (let i = 0; i <= span; i++) {
     const tt = i / span, yy = y0 + 1 + Math.round(Math.sin(tt * Math.PI) * (sag + Math.sin(t * 1.2 + d.v * 9) * 1.5 + wind * 2));
-    if (pass === 'base') { ctx.fillStyle = css([40, 30, 50]); ctx.fillRect(x0 + i, yy, 1, 1); }
+    if (pass === 'base') ctx.fillRect(x0 + i, yy, 1, 1);
     else if (i % 7 === 3) {
-      const k = Math.floor(i / 7), c = GARLAND_COLS[(k + Math.floor(d.v * 4)) % 4];
-      const on = 0.7 + 0.3 * Math.sin(t * 3 + k * 1.7);
-      ctx.fillStyle = css(shade(c, on)); ctx.fillRect(x0 + i - 1, yy + 1, 3, 2); ctx.fillRect(x0 + i, yy + 3, 1, 1);
-      ctx.fillStyle = css(tint(c, WHITE, 0.6)); ctx.fillRect(x0 + i, yy + 1, 1, 1);
+      const k = Math.floor(i / 7), ci = (k + Math.floor(d.v * 4)) % 4, c = GARLAND_COLS[ci];
+      const spr = cached('bulb:' + ci, 3, 3, (g) => { g.fillStyle = css(c); g.fillRect(0, 0, 3, 2); g.fillRect(1, 2, 1, 1); g.fillStyle = css(tint(c, WHITE, 0.6)); g.fillRect(1, 0, 1, 1); });
+      ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 3 + k * 1.7);
+      ctx.drawImage(spr, x0 + i - 1, yy + 1);
+      ctx.globalAlpha = 1;
     }
   }
 }

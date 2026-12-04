@@ -60,14 +60,16 @@ export class Lighting {
       this.canvas.width = this.wash.width = w; this.canvas.height = this.wash.height = h;
       this.img = this.ctx.createImageData(w, h); this.wimg = this.wctx.createImageData(w, h);
     }
-    const M = this.map; M.clear(AMBIENT.map(v => v * 0.9));
-    const L = this.pts; L.clear([0, 0, 0]);
-    this.top = top;
+    const M = this.map, L = this.pts; L.clear([0, 0, 0]);
+    const moonKey = top + ':' + world.version;
+    const moonDirty = this.moonKey !== moonKey;
+    if (moonDirty) { this.moonKey = moonKey; M.clear(AMBIENT.map(v => v * 0.9)); }
+    this.top = top; this.vw = viewW; this.vh = viewH;
     const glows = this.glows = [];
     for (let row = 0; row < h; row++) {
       const y = top - row;
       for (let x = 0; x < w; x++) {
-        if (world.get(x, y) === 0 && world.getWall(x, y) === WALL.NONE) M.addSource(x, row, MOON);
+        if (moonDirty && world.get(x, y) === 0 && world.getWall(x, y) === WALL.NONE) M.addSource(x, row, MOON);
       }
     }
     for (const l of world.lanterns) {
@@ -96,7 +98,8 @@ export class Lighting {
       glows.push(e);
     }
     const solid = (x, row) => isSolid(world.get(x, top - row));
-    M.propagate(solid); L.propagate(solid);
+    if (moonDirty) M.propagate(solid);
+    L.propagate(solid, 1);
     // upload: total = moon*0.8 + points; wash = points only
     const d = this.img.data, wd = this.wimg.data;
     for (let i = 0; i < w * h; i++) {
@@ -130,31 +133,36 @@ export class Lighting {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const g of this.glows) {
+      const x = Math.round(g.x - cam.x - g.r), y = Math.round(g.y - cam.y - g.r);
+      if (x > this.vw || y > this.vh || x < -2 * g.r || y < -2 * g.r) continue;
       const spr = glowSprite(g.rgb, g.r);
-      ctx.drawImage(spr, Math.round(g.x - cam.x - g.r), Math.round(g.y - cam.y - g.r));
+      ctx.globalAlpha = spr.a;
+      ctx.drawImage(spr.c, x, y);
     }
     ctx.restore();
   }
 }
 
-// Pixel-stepped halo sprites, cached by quantised colour/radius.
+// Pixel-stepped halo sprites, cached by hue (normalised colour) and radius; intensity via alpha.
 const glowCache = new Map();
 function glowSprite(rgb, r) {
-  const q = rgb.map(v => Math.round(Math.min(1, v) * 15));
+  const m = Math.max(rgb[0], rgb[1], rgb[2], 1e-3);
+  const q = rgb.map(v => Math.round(v / m * 8));
   const key = q.join(',') + ':' + r;
   let c = glowCache.get(key);
-  if (c) return c;
-  c = mk(r * 2 + 1, r * 2 + 1);
-  const g = c.getContext('2d'), img = g.createImageData(c.width, c.height);
-  for (let j = 0; j <= 2 * r; j++) for (let i = 0; i <= 2 * r; i++) {
-    const d = Math.hypot(i - r, j - r) / r;
-    if (d >= 1) continue;
-    const a = Math.round(Math.pow(1 - d, 2.2) * 5) / 5 * 0.55;
-    const k = (j * c.width + i) * 4;
-    img.data[k] = q[0] * 17; img.data[k + 1] = q[1] * 17; img.data[k + 2] = q[2] * 17; img.data[k + 3] = a * 255;
+  if (!c) {
+    c = mk(r * 2 + 1, r * 2 + 1);
+    const g = c.getContext('2d'), img = g.createImageData(c.width, c.height);
+    for (let j = 0; j <= 2 * r; j++) for (let i = 0; i <= 2 * r; i++) {
+      const d = Math.hypot(i - r, j - r) / r;
+      if (d >= 1) continue;
+      const a = Math.round(Math.pow(1 - d, 2.2) * 5) / 5;
+      const k = (j * c.width + i) * 4;
+      img.data[k] = q[0] * 31.875; img.data[k + 1] = q[1] * 31.875; img.data[k + 2] = q[2] * 31.875; img.data[k + 3] = a * 255;
+    }
+    g.putImageData(img, 0, 0);
+    if (glowCache.size > 300) glowCache.clear();
+    glowCache.set(key, c);
   }
-  g.putImageData(img, 0, 0);
-  if (glowCache.size > 400) glowCache.clear();
-  glowCache.set(key, c);
-  return c;
+  return { c, a: Math.min(1, m) * 0.55 };
 }

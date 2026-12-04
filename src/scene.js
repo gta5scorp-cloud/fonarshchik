@@ -29,6 +29,7 @@ export class SceneRenderer {
   // state: { player:{x,y} | null (world px), darkY: world px of darkness surface | null, wind: -1..1 }
   render(ctx, cam, view, t, dt, state) {
     const { world, sc, mc, ps } = this;
+
     const wind = state.wind || 0;
     if (this.scene.width !== view.w || this.scene.height !== view.h) this.resize(view.w, view.h);
     ambientSpawn(ps, world, cam, view, dt, this.rng);
