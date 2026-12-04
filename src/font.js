@@ -96,3 +96,4 @@ export function drawText(ctx, str, x, y, opts = {}) {
   return w;
 }
 const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+export const hasGlyph = (ch) => ch in GLYPHS;
