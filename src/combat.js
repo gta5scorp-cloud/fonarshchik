@@ -1,0 +1,95 @@
+// Sparks the flame fires automatically, hostile globs, and drops (sparks, heal drops). No DOM.
+import { isSolid } from './world.js';
+import { tileOf } from './player.js';
+
+const SHOT_SPEED = 220, SHOT_LIFE = 1.2, GRAV = 160, MAGNET = 24, GRAB = 6;
+
+export function lineOfSight(world, ax, ay, bx, by) {
+  const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / 3);
+  for (let i = 1; i < n; i++) {
+    const [tx, ty] = tileOf(ax + (bx - ax) * i / n, ay + (by - ay) * i / n);
+    if (isSolid(world.get(tx, ty))) return false;
+  }
+  return true;
+}
+
+export class Combat {
+  constructor(rng = Math.random) {
+    this.rng = rng; this.shots = []; this.pickups = [];
+    this.fireRate = 3.2; this.range = 56; this.damage = 1; this.cd = 0;
+    this.onHit = null; this.onKill = null; this.onFire = null; this.onPickup = null;
+  }
+
+  spawnHostile(x, y, vx, vy, gravity = true) { this.shots.push({ x, y, vx, vy, t: 0, hostile: true, g: gravity }); }
+
+  drop(e) {
+    const n = (e.sparks ?? 3) + Math.floor(this.rng() * 4);
+    for (let i = 0; i < n; i++) {
+      const a = this.rng() * 6.28, s = 30 + this.rng() * 40;
+      this.pickups.push({ kind: 'spark', x: e.x, y: e.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 20, t: 0 });
+    }
+    if (this.rng() < 0.2) this.pickups.push({ kind: 'heal', x: e.x, y: e.y, vx: 0, vy: -30, t: 0 });
+  }
+
+  update(dt, player, enemies, world) {
+    // auto-fire at the nearest visible enemy in range
+    this.cd -= dt;
+    if (this.fireRate > 0 && this.cd <= 0 && !player.dead) {
+      let best = null, bd = this.range;
+      for (const e of enemies) {
+        if (!e.alive || e.hidden) continue;
+        const d = Math.hypot(e.x - player.x, e.y - player.y) - (e.r || 4);
+        if (d < bd && lineOfSight(world, player.x, player.y, e.x, e.y)) { bd = d; best = e; }
+      }
+      if (best) {
+        const dx = best.x - player.x, dy = best.y - player.y, d = Math.hypot(dx, dy) || 1;
+        this.shots.push({ x: player.x, y: player.y, vx: dx / d * SHOT_SPEED, vy: dy / d * SHOT_SPEED, t: 0, hostile: false });
+        this.cd = 1 / this.fireRate;
+        if (this.onFire) this.onFire();
+      } else this.cd = 0;
+    }
+    // shots
+    for (let i = this.shots.length - 1; i >= 0; i--) {
+      const s = this.shots[i];
+      s.t += dt;
+      if (s.g) s.vy += GRAV * dt;
+      const steps = Math.max(1, Math.ceil(Math.hypot(s.vx, s.vy) * dt / 3));
+      let dead = s.t > (s.hostile ? 4 : SHOT_LIFE);
+      for (let k = 0; k < steps && !dead; k++) {
+        s.x += s.vx * dt / steps; s.y += s.vy * dt / steps;
+        const [tx, ty] = tileOf(s.x, s.y);
+        if (isSolid(world.get(tx, ty))) { dead = true; s.hitWall = true; break; }
+        if (s.hostile) {
+          if (Math.hypot(player.x - s.x, player.y - s.y) < 5) { player.hurt(1); dead = true; }
+        } else {
+          for (const e of enemies) {
+            if (!e.alive || e.hidden) continue;
+            if (Math.hypot(e.x - s.x, e.y - s.y) < (e.r || 4) + 1) {
+              if (e.onHit) e.onHit(this.damage, s); else { e.hp -= this.damage; e.flash = 0.1; e.kx = s.vx / SHOT_SPEED * 40; e.ky = s.vy / SHOT_SPEED * 40; }
+              if (this.onHit) this.onHit(e, s);
+              if (e.hp <= 0 && e.alive) { e.alive = false; if (!e.noDrop) this.drop(e); if (this.onKill) this.onKill(e); }
+              dead = true; break;
+            }
+          }
+        }
+      }
+      if (dead) { this.lastDead = s; this.shots.splice(i, 1); }
+    }
+    // drops: scatter, settle, then fly into the flame when close
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const k = this.pickups[i];
+      k.t += dt;
+      const dx = player.x - k.x, dy = player.y - k.y, d = Math.hypot(dx, dy);
+      if (d < MAGNET && k.t > 0.25 && !player.dead) { k.vx += dx / (d || 1) * 600 * dt; k.vy += dy / (d || 1) * 600 * dt; k.vx *= 0.9; k.vy *= 0.9; }
+      else { k.vx *= Math.pow(0.05, dt); k.vy *= Math.pow(0.05, dt); }
+      const nx = k.x + k.vx * dt, ny = k.y + k.vy * dt;
+      const [tx, ty] = tileOf(nx, ny);
+      if (!isSolid(world.get(tx, ty))) { k.x = nx; k.y = ny; } else { k.vx *= -0.3; k.vy *= -0.3; }
+      if (d < GRAB && k.t > 0.25) {
+        if (k.kind === 'spark') player.sparks += 1; else player.heal(1);
+        if (this.onPickup) this.onPickup(k);
+        this.pickups.splice(i, 1);
+      } else if (k.t > 30) this.pickups.splice(i, 1);
+    }
+  }
+}
