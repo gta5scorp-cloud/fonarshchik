@@ -49,6 +49,33 @@ const LANTERN_ROWS = [
   '.IIIII.',
   '..I.I..',
 ];
+// Great lantern: a tall ornate brass lamp (save point), 11x16
+const GREAT_ROWS = [
+  '....oho....',
+  '...IIIII...',
+  '..IiiiiiI..',
+  '.IIIIIIIII.',
+  '.IgcccccgI.',
+  '.IcgcFcgcI.',
+  '.IccFWFccI.',
+  '.IcFWWWFcI.',
+  '.IccFWFccI.',
+  '.IcgcFcgcI.',
+  '.IgcccccgI.',
+  '.IIIIIIIII.',
+  '..IiiiiiI..',
+  '...IIIII...',
+  '....III....',
+  '....I.I....',
+];
+export function greatLanternSprite(lit, flick) {
+  const base = LANTERN_RGB.amber;
+  const key = { ...IRON, i: [200, 150, 70], I: [120, 84, 50], h: [160, 120, 60] };
+  if (lit) { key.g = tint(base, WHITE, 0.15); key.c = tint(base, WHITE, 0.4); key.F = tint(base, WHITE, 0.7 + flick * 0.1); key.W = WHITE; }
+  else { key.g = shade(base, 0.2); key.c = shade(base, 0.26); key.F = shade(base, 0.32); key.W = shade(base, 0.38); }
+  return art(`great:${lit}:${flick}`, GREAT_ROWS, key);
+}
+
 export function lanternSprite(color, lit, flick) {
   const base = LANTERN_RGB[color];
   const key = { ...IRON };
@@ -78,10 +105,11 @@ function swayAt(x, y, t, wind) { return Math.sin(t * 2.1 + x * 0.35 + y * 0.2) *
 
 export function drawDecor(ctx, world, cam, view, t, pass, wind = 0) {
   const top = Math.floor(-cam.y / TS) + 2, bot = Math.floor(-(cam.y + view.h) / TS) - 4;
+  const lx = Math.floor(cam.x / TS) - 30, rx = Math.floor((cam.x + view.w) / TS) + 2;
   const ox = -Math.round(cam.x), oy = -Math.round(cam.y);
   const P = (tx, ty) => [tx * TS + ox, -(ty + 1) * TS + oy]; // top-left of tile on screen
   for (const d of world.decor) {
-    if (d.y > top || d.y < bot) continue;
+    if (d.y > top || d.y < bot || d.x < lx || d.x > rx) continue;
     const [px, py] = P(d.x, d.y);
     switch (d.kind) {
       case 'tuft': if (pass === 'base') drawTuft(ctx, px, py, d, t, wind); break;
@@ -94,8 +122,13 @@ export function drawDecor(ctx, world, cam, view, t, pass, wind = 0) {
     }
   }
   for (const l of world.lanterns) {
-    if (l.y > top || l.y < bot) continue;
+    if (l.y > top || l.y < bot || l.x < lx || l.x > rx) continue;
     const [px, py] = P(l.x, l.y);
+    if (l.great) {
+      const flick = Math.floor((Math.sin(t * 9 + l.t * 9) + 1) * 1.5);
+      if ((pass === 'base') !== l.lit) ctx.drawImage(greatLanternSprite(l.lit, flick), px - 2, py - 7);
+      continue;
+    }
     const hang = l.mount === 'tile' && isSolid(world.get(l.x, l.y + 1));
     const sw = hang ? Math.round(Math.sin(t * 1.7 + l.t) * 0.6 + wind * 0.6) : 0;
     if (pass === 'base') {
@@ -204,13 +237,10 @@ function drawSign(ctx, x, y, d, t, wind) {
 
 const GARLAND_COLS = [[255, 179, 71], [79, 227, 208], [255, 111, 181], [182, 255, 92]];
 function drawGarland(ctx, world, d, P, t, pass, wind) {
-  let L = world.edgeL(d.y), R = world.edgeR(d.y) - 1;
-  while (L < R && isSolid(world.get(L, d.y))) L++;
-  while (R > L && isSolid(world.get(R, d.y))) R--;
-  const [x0, y0] = P(L, d.y), [x1] = P(R, d.y);
+  const [x0, y0] = P(d.x, d.y), [x1] = P(d.x1, d.y);
   const span = x1 + TS - x0, sag = d.sag * TS;
   if (pass === 'base') ctx.fillStyle = 'rgb(40,30,50)';
-  else if (x0 > 400 || y0 < -60 || y0 > 1200) return;
+  else if (x0 > 400 || x1 < -10 || y0 < -60 || y0 > 1200) return;
   for (let i = 0; i <= span; i++) {
     const tt = i / span, yy = y0 + 1 + Math.round(Math.sin(tt * Math.PI) * (sag + Math.sin(t * 1.2 + d.v * 9) * 1.5 + wind * 2));
     if (pass === 'base') ctx.fillRect(x0 + i, yy, 1, 1);
@@ -230,10 +260,8 @@ export function garlandLights(world, cam, view, t) {
   const top = Math.floor(-cam.y / TS) + 2, bot = Math.floor(-(cam.y + view.h) / TS) - 4;
   for (const d of world.decor) {
     if (d.kind !== 'garland' || d.y > top || d.y < bot) continue;
-    let L = world.edgeL(d.y), R = world.edgeR(d.y) - 1;
-    while (L < R && isSolid(world.get(L, d.y))) L++;
-    while (R > L && isSolid(world.get(R, d.y))) R--;
-    const x0 = L * TS, span = (R + 1) * TS - x0, y0 = -(d.y + 1) * TS + 1, sag = d.sag * TS;
+    if ((d.x1 + 1) * TS < cam.x - 20 || d.x * TS > cam.x + view.w + 20) continue;
+    const x0 = d.x * TS, span = (d.x1 + 1) * TS - x0, y0 = -(d.y + 1) * TS + 1, sag = d.sag * TS;
     for (let i = 3, k = 0; i <= span; i += 7, k++) {
       const yy = y0 + Math.sin(i / span * Math.PI) * sag + 2;
       const c = GARLAND_COLS[(k + Math.floor(d.v * 4)) % 4];
@@ -241,4 +269,25 @@ export function garlandLights(world, cam, view, t) {
     }
   }
   return out;
+}
+
+// Water: translucent animated layer over WATER tiles with a bright rippling surface line.
+export function drawWater(ctx, world, cam, view, t) {
+  const R = RAMPS.water;
+  const x0 = Math.floor(cam.x / TS), x1 = Math.floor((cam.x + view.w) / TS);
+  const yT = Math.floor(-cam.y / TS), yB = Math.floor(-(cam.y + view.h) / TS);
+  for (let y = yB; y <= yT; y++) for (let x = x0; x <= x1; x++) {
+    if (world.get(x, y) !== 9) continue;
+    const sx = x * TS - Math.round(cam.x), sy = -(y + 1) * TS - Math.round(cam.y);
+    const surface = world.get(x, y + 1) !== 9;
+    ctx.fillStyle = `rgba(${R[3][0]},${R[3][1]},${R[3][2]},0.82)`; ctx.fillRect(sx, sy, TS, TS);
+    for (let i = 0; i < TS; i++) {
+      const gx = x * TS + i, wave = Math.sin(gx * 0.45 + t * 2.4) + Math.sin(gx * 0.17 - t * 1.3);
+      if (surface) {
+        const h = wave > 0.6 ? 0 : 1;
+        ctx.fillStyle = css(R[6]); ctx.fillRect(sx + i, sy + h, 1, 1);
+        ctx.fillStyle = css(R[4]); ctx.fillRect(sx + i, sy + h + 1, 1, 1);
+      } else if (hash2(7, gx, y * 8 + Math.floor(t * 2)) > 0.985) { ctx.fillStyle = css(R[5]); ctx.fillRect(sx + i, sy + (gx & 7), 1, 1); }
+    }
+  }
 }

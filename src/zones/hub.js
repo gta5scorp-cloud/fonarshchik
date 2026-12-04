@@ -49,7 +49,7 @@ export function fillHub(w, r, rng) {
       if (plaza != null && x + 11 > plaza - 9 && x < plaza + 10) {
         // the square: Great lantern on a pedestal, the old lamplighter, two lampposts
         decor('pedestal', plaza - 1, GROUND_TOP + 1, { w: 3 });
-        w.lanterns.push({ x: plaza, y: GROUND_TOP + 3, color: 'amber', lit: true, mount: 'great', t: 1, great: true, id: r.content.great });
+        w.lanterns.push({ x: plaza, y: GROUND_TOP + 2, color: 'amber', lit: true, mount: 'great', t: 1, great: true, id: r.content.great });
         w.npcs.push({ kind: 'lamplighter', x: plaza + 5, y: GROUND_TOP + 1 });
         decor('lamppost', plaza - 8, GROUND_TOP + 1); lantern(plaza - 8, GROUND_TOP + 4, 'post');
         decor('lamppost', plaza + 9, GROUND_TOP + 1); lantern(plaza + 9, GROUND_TOP + 4, 'post');

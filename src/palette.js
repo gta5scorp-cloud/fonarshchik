@@ -21,6 +21,10 @@ export const RAMPS = {
   wTimber: ramp('#140b0a', '#22130f', '#331d15', '#44281b', '#563322'),
   plasterA: ramp('#173b3d', '#22565a', '#307473', '#43928a', '#5daf9e', '#83ccb5'), // mint
   plasterB: ramp('#4a2333', '#683245', '#8a4655', '#ab5f63', '#c97c71', '#e4a184'), // peach-rose
+  bone:    ramp('#1c1612', '#3a2e26', '#5e4d3e', '#86715a', '#ab977a', '#cfbf9f', '#efe4c8'),
+  plank:   ramp('#1e0f0a', '#3a1d12', '#5a2f1a', '#7c4524', '#9e5e30', '#c07d44'),
+  wCrypt:  ramp('#0b0a14', '#14121f', '#1e1a2c', '#28233a', '#332c48'),
+  water:   ramp('#06142a', '#0a2a4a', '#0f4466', '#17658a', '#2a8fb0', '#5cc4d8', '#b0f0f4'),
   plasterC: ramp('#2a2150', '#3b3170', '#52478f', '#6c62aa', '#8a82c2', '#aea8da'), // lavender
 };
 
@@ -48,4 +52,5 @@ export const MUSHROOM_HUES = [
 export const MUSHROOM_LIGHT = [[60, 220, 230], [200, 80, 255], [140, 240, 70]];
 
 export const AMBIENT = [0.16, 0.13, 0.30]; // night ambient light (bluish violet)
+export const AMBIENT_DEEP = [0.13, 0.1, 0.22]; // underground: dark, but shapes stay readable
 export { hex };
