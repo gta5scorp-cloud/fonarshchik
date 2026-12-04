@@ -9,6 +9,7 @@ const FILES = [
   './src/audio.js',
   './src/combat.js',
   './src/background.js',
+  './src/boss.js',
   './src/darkness.js',
   './src/enemies.js',
   './src/enemy-art.js',
