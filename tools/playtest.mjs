@@ -52,8 +52,9 @@ try {
       if (!st.path || --st.repath <= 0) { st.path = bfs(g.world, tx, ty, room) || bfs(g.world, tx, ty, room, pass); st.repath = 20; if (!st.path) { st.i++; return; } }
       let k = 0; for (let j = 0; j < st.path.length; j++) if (Math.abs(st.path[j][0] - tx) + Math.abs(st.path[j][1] - ty) < 2) k = j;
       const [wx, wy] = st.path[Math.min(st.path.length - 1, k + 3)];
-      const sx = wx * TS + 4 - F.cam.x, sy = -(wy + 1) * TS + 4 - F.cam.y;
-      F.touch.down(sx, sy, 0); // hold the finger at the waypoint
+      const dx = wx * TS + 4 - p.x, dy = -(wy + 1) * TS + 4 - p.y, d = Math.hypot(dx, dy) || 1;
+      if (!F.joy.active) F.joy.down(60, 500, 'bot'); // push the stick toward the waypoint
+      F.joy.move(60 + dx / d * 30, 500 + dy / d * 30, 'bot');
       const plank = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => g.world.get(tx + dx * 2, ty + dy * 2) === 10);
       if (plank && Math.random() < 0.3) g.player.dash(wx * TS - p.x, -(wy + 1) * TS - p.y);
     }, 100);

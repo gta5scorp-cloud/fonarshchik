@@ -8,7 +8,7 @@ import { Game } from './game.js';
 import { parseSave, localStore } from './save.js';
 import { LANTERN_RGB } from './palette.js';
 import { ZONE_NAMES } from './map.js';
-import { TouchInput } from './input.js';
+import { Joystick } from './input.js';
 import { UI } from './ui.js';
 import { Sound } from './audio.js';
 import { drawEnemyBase, drawEnemyEmit, drawShots, drawPickups, combatLights, drawBossBase, drawBossEmit, bossLights } from './enemy-art.js';
@@ -41,7 +41,8 @@ resize();
 
 const sound = new Sound();
 const ui = new UI();
-const touch = new TouchInput();
+const joy = new Joystick();
+let dashQueued = null, dashPid = null, dashPressT = -9;
 const cam = { x: 0, y: 0 };
 let mode = 'title', game = null, renderer = null, t = 0;
 let confirm = false, banner = null, toast = null, shopMsg = null, flash = 0, shake = 0, deathFade = 0;
@@ -86,7 +87,6 @@ const toBuf = (e) => {
   const r = screen.getBoundingClientRect();
   return [(e.clientX - r.left) / r.width * view.w, (e.clientY - r.top) / r.height * view.h];
 };
-let pointerId = null, tapQueued = null;
 function act(a) {
   if (!a) return false;
   sound.play('ui');
@@ -118,23 +118,25 @@ screen.addEventListener('pointerdown', (e) => {
   const [bx, by] = toBuf(e);
   if (mode !== 'play') { act(ui.hit(bx, by, mode, view, { confirm })); return; }
   if (act(ui.hit(bx, by, mode, view))) return;
-  if (pointerId === null) { pointerId = e.pointerId; touch.down(bx, by, performance.now() / 1000); }
+  if (game.player.abilities.has('dash') && ui.onDash(bx, by, view)) {
+    dashPid = e.pointerId; dashPressT = t;
+    const v = joy.active && (joy.vec.x || joy.vec.y) ? joy.vec : joy.last;
+    dashQueued = { x: v.x, y: v.y };
+    return;
+  }
+  if (!joy.active) joy.down(bx, by, e.pointerId);
 });
 screen.addEventListener('pointermove', (e) => {
-  if (e.pointerId !== pointerId) return;
-  const [bx, by] = toBuf(e); touch.move(bx, by, performance.now() / 1000);
+  const [bx, by] = toBuf(e); joy.move(bx, by, e.pointerId);
 });
 const release = (e) => {
-  if (e.pointerId !== pointerId) return;
-  pointerId = null;
-  const [bx, by] = toBuf(e);
-  const r = touch.up(bx, by, performance.now() / 1000);
-  if (r && r.tap && mode === 'play') tapQueued = { x: r.tap.x + cam.x, y: r.tap.y + cam.y };
+  if (e.pointerId === dashPid) dashPid = null;
+  joy.up(e.pointerId);
 };
 screen.addEventListener('pointerup', release);
 screen.addEventListener('pointercancel', release);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (mode === 'play') mode = 'paused'; sound.suspend(); }
+  if (document.hidden) { if (mode === 'play') mode = 'paused'; joy.up(joy.id); sound.suspend(); }
   else sound.resume();
 });
 
@@ -233,9 +235,8 @@ function frame(now) {
   flash = Math.max(0, flash - dt); shake = Math.max(0, shake - dt); deathFade = Math.max(0, deathFade - dt * 0.8);
 
   if (mode === 'play') {
-    const pt = touch.point;
-    const input = { target: pt ? { x: pt.x + cam.x, y: pt.y + cam.y } : null, tap: tapQueued };
-    tapQueued = null;
+    const input = { stick: joy.vec, dash: dashQueued };
+    dashQueued = null;
     game.update(dt, input);
     if (game.player.dashing) renderer.ps.emit('trail', game.player.x, game.player.y, 3, { c: [255, 230, 160] });
     handleEvents();
@@ -252,7 +253,7 @@ function frame(now) {
   if (flash > 0) { ctx.fillStyle = `rgba(255,240,200,${flash * 0.5})`; ctx.fillRect(0, 0, view.w, view.h); }
   if (deathFade > 0) { ctx.fillStyle = `rgba(8,3,20,${Math.min(1, deathFade * 1.3)})`; ctx.fillRect(0, 0, view.w, view.h); }
   if (mode === 'title') { ctx.fillStyle = 'rgba(8,3,20,0.35)'; ctx.fillRect(0, 0, view.w, view.h); }
-  ui.draw(ctx, mode, view, t, { game, muted: sound.muted, canContinue, confirm, banner, toast, shopMsg });
+  ui.draw(ctx, mode, view, t, { joy, dashPressT, game, muted: sound.muted, canContinue, confirm, banner, toast, shopMsg });
 
   sctx.imageSmoothingEnabled = false;
   sctx.drawImage(buf, 0, 0, screen.width, screen.height);
@@ -269,5 +270,5 @@ if (params.has('play') || params.has('room')) {
   if (params.get('mode')) mode = params.get('mode');
 }
 requestAnimationFrame(frame);
-window.__fonar = { get game() { return game; }, cam, get view() { return view; }, get mode() { return mode; }, set mode(m) { mode = m; }, act, touch, renderer: () => renderer };
+window.__fonar = { get game() { return game; }, cam, get view() { return view; }, get mode() { return mode; }, set mode(m) { mode = m; }, act, joy, renderer: () => renderer };
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js').catch(() => { });

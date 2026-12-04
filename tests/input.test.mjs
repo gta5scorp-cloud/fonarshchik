@@ -1,24 +1,41 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TouchInput } from '../src/input.js';
+import { Joystick, STICK_R } from '../src/input.js';
 
-test('a quick release is a tap at the release point', () => {
-  const i = new TouchInput();
-  i.down(100, 200, 0); i.move(102, 201, 0.05);
-  assert.deepEqual(i.up(102, 201, 0.12), { tap: { x: 102, y: 201 } });
+test('the stick appears where the thumb lands and reads zero there', () => {
+  const j = new Joystick();
+  assert.equal(j.active, false); assert.deepEqual(j.vec, { x: 0, y: 0 });
+  j.down(40, 300, 7);
+  assert.equal(j.active, true); assert.deepEqual(j.base, { x: 40, y: 300 });
+  assert.deepEqual(j.vec, { x: 0, y: 0 });
 });
 
-test('holding still for a second is not a tap, even with jitter', () => {
-  const i = new TouchInput();
-  i.down(100, 200, 0);
-  for (let k = 1; k <= 60; k++) i.move(100 + (k % 3) * 2, 200 + (k % 2) * 2, k / 60);
-  assert.equal(i.up(101, 201, 1.0), null);
+test('dragging gives a direction scaled by distance, capped at 1', () => {
+  const j = new Joystick();
+  j.down(40, 300, 1);
+  j.move(40 + STICK_R / 2, 300, 1);
+  assert.ok(Math.abs(j.vec.x - 0.5) < 1e-9); assert.equal(j.vec.y, 0);
+  j.move(40, 300 - STICK_R * 3, 1);
+  assert.ok(Math.abs(j.vec.y + 1) < 1e-9);
+  assert.ok(Math.hypot(j.knob.x - 40, j.knob.y - 300) <= STICK_R + 1e-9);
 });
 
-test('a drag is not a tap and the finger point follows it', () => {
-  const i = new TouchInput();
-  i.down(100, 200, 0); i.move(130, 150, 0.1);
-  assert.equal(i.holding, true); assert.deepEqual(i.point, { x: 130, y: 150 });
-  assert.equal(i.up(130, 150, 0.15), null);
-  assert.equal(i.holding, false); assert.equal(i.point, null);
+test('a tiny wobble near the centre is a dead zone', () => {
+  const j = new Joystick();
+  j.down(40, 300, 1); j.move(41, 301, 1);
+  assert.deepEqual(j.vec, { x: 0, y: 0 });
+});
+
+test('only the owning finger moves or releases the stick', () => {
+  const j = new Joystick();
+  j.down(40, 300, 1);
+  j.move(90, 300, 2); assert.deepEqual(j.vec, { x: 0, y: 0 });
+  j.up(2); assert.equal(j.active, true);
+  j.up(1); assert.equal(j.active, false); assert.deepEqual(j.vec, { x: 0, y: 0 });
+});
+
+test('the last non-zero direction is remembered for the dash button', () => {
+  const j = new Joystick();
+  j.down(40, 300, 1); j.move(40, 300 + STICK_R, 1); j.up(1);
+  assert.deepEqual(j.last, { x: 0, y: 1 });
 });

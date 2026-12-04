@@ -132,12 +132,15 @@ export class Game {
     this.save();
   }
 
-  // input: { target:{x,y}|null (world px), tap:{x,y}|null (world px) }
+  // input: { stick:{x,y} (-1..1), dash:{x,y} direction, target/tap:{x,y} world px (legacy finger steering) }
   update(dt, input = {}) {
     if (this.dialogue) return;
     const p = this.player, w = this.world;
-    if (input.tap) { if (p.dash(input.tap.x - p.x, input.tap.y - p.y)) this.events.push({ type: 'dash' }); }
-    p.update(dt, w, input.target || null);
+    const dashTo = input.dash || (input.tap && { x: input.tap.x - p.x, y: input.tap.y - p.y });
+    if (dashTo && p.dash(dashTo.x, dashTo.y)) this.events.push({ type: 'dash' });
+    // the stick sets a point ahead of the flame; full tilt = full speed, half tilt = half speed
+    const s = input.stick, target = s && (s.x || s.y) ? { x: p.x + s.x * 28, y: p.y + s.y * 28 } : input.target || null;
+    p.update(dt, w, target);
 
     const ctx = this.ctx(), live = [];
     for (const e of this.enemies) {

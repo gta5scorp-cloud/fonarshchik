@@ -94,6 +94,21 @@ test('defeating the boss grants dash, lights the arena lantern and saves', () =>
   assert.ok(g.dialogue && g.dialogue.key === 'dashGot');
 });
 
+test('the stick flies the flame and the dash button dashes along it', () => {
+  const g = new Game(1, mem());
+  go(g);
+  const y0 = g.player.y;
+  go(g, 30, { stick: { x: 0, y: -1 } });
+  assert.ok(y0 - g.player.y > 20, 'stick up moves up');
+  const x0 = g.player.x;
+  go(g, 1, { dash: { x: 1, y: 0 } });
+  assert.equal(g.player.dashing, false, 'no dash before it is learned');
+  g.player.abilities.add('dash');
+  go(g, 1, { dash: { x: 1, y: 0 } });
+  go(g, 10);
+  assert.ok(g.player.x - x0 > 40);
+});
+
 test('a tap dashes toward the tapped point once dash is learned', () => {
   const g = new Game(1, mem());
   g.player.abilities.add('dash');

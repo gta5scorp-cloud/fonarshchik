@@ -25,7 +25,7 @@ try {
   await shot('1-title', '');
   await shot('2-hub', 'play', () => { const F = window.__fonar; F.game.player.x += 40; });
   await shot('3-dialogue', 'play', () => { const F = window.__fonar; F.game.say('intro'); F.game.dialogue.i = 3; F.mode = 'dialogue'; });
-  await shot('4-fight', 'room=cat-spitters&dash', () => { const F = window.__fonar; F.game.player.sparks = 37; }, 2500);
+  await shot('4-fight', 'room=cat-spitters&dash', () => { const F = window.__fonar; F.game.player.sparks = 37; F.joy.down(60, 480, 9); F.joy.move(76, 470, 9); }, 2500);
   await shot('5-map', 'play', () => { const F = window.__fonar, g = F.game; for (const id of ['hub-street', 'hub-alley-w', 'hub-alley-e', 'hub-roofs', 'cat-shaft', 'cat-flooded', 'cat-crypt', 'cat-bones', 'cat-spitters']) g.visited.add(id); g.knownMap = true; g.room = g.world.byId['cat-bones']; F.mode = 'map'; });
   await shot('6-shop', 'play', () => { const F = window.__fonar; F.game.player.sparks = 45; F.mode = 'shop'; });
   await shot('7-boss', 'room=cat-boss&dash', () => { const F = window.__fonar; F.game.player.y += 60; }, 4500);

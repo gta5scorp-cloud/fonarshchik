@@ -47,8 +47,64 @@ function wrapIcon(ctx, x, y, kind) {
   }
 }
 
+// pixel-art discs and rings, cached per size/colour
+const discCache = new Map();
+function disc(r, fill, edge, ring = false) {
+  const k = [r, fill, edge, ring].join();
+  let c = discCache.get(k);
+  if (c) return c;
+  c = document.createElement('canvas'); c.width = c.height = r * 2 + 1;
+  const g = c.getContext('2d');
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+    const d = Math.hypot(x, y);
+    if (d > r + 0.3) continue;
+    const isEdge = d > r - 1.2;
+    if (ring && !isEdge && d < r - 2.4) continue;
+    g.fillStyle = isEdge ? edge : (ring ? fill : (y < -r * 0.3 && d < r * 0.6 ? edge : fill));
+    g.fillRect(x + r, y + r, 1, 1);
+  }
+  discCache.set(k, c);
+  return c;
+}
+const put = (ctx, img, x, y) => ctx.drawImage(img, Math.round(x - (img.width - 1) / 2), Math.round(y - (img.height - 1) / 2));
+
 export class UI {
   constructor() { this.rects = {}; }
+
+  dashButton(view) {
+    const bot = view.h - (view.safeBot || 0);
+    return { x: view.w - 34, y: bot - 40, r: 17 };
+  }
+  // generous hit area: the whole lower-right corner around the button
+  onDash(x, y, view) {
+    const b = this.dashButton(view);
+    return Math.hypot(x - b.x, y - b.y) < b.r + 16;
+  }
+
+  controls(ctx, view, t, s, g) {
+    const j = s.joy, bot = view.h - (view.safeBot || 0);
+    if (j && j.active) {
+      put(ctx, disc(24, 'rgba(30,14,54,0.35)', 'rgba(200,150,255,0.55)', true), j.base.x, j.base.y);
+      put(ctx, disc(9, 'rgba(255,190,100,0.75)', 'rgba(255,240,200,0.9)'), j.knob.x, j.knob.y);
+    } else if (!g.visited.has('cat-shaft')) {
+      // a faint resting stick shows new players where the thumb goes
+      put(ctx, disc(24, 'rgba(30,14,54,0.2)', 'rgba(200,150,255,0.3)', true), 44, bot - 52);
+      put(ctx, disc(9, 'rgba(255,190,100,0.3)', 'rgba(255,240,200,0.4)'), 44, bot - 52);
+    }
+    if (g.player.abilities.has('dash')) {
+      const b = this.dashButton(view), p = g.player;
+      const ready = p.dashCd <= 0, pressed = t - s.dashPressT < 0.12;
+      put(ctx, disc(b.r, ready ? 'rgba(60,24,90,0.6)' : 'rgba(30,14,44,0.5)', ready ? 'rgba(255,200,110,0.9)' : 'rgba(120,90,140,0.7)'), b.x, b.y + (pressed ? 1 : 0));
+      if (!ready) { // cooldown sweep
+        const k = p.dashCd / 0.45; ctx.fillStyle = 'rgba(10,4,20,0.55)';
+        ctx.fillRect(b.x - 12, Math.round(b.y - 12 + 24 * (1 - k)), 24, Math.round(24 * k));
+      }
+      // a double chevron: the dash icon
+      ctx.fillStyle = ready ? 'rgb(255,240,200)' : 'rgb(150,130,170)';
+      const cx = b.x - 5, cy = b.y + (pressed ? 1 : 0);
+      for (const o of [0, 6]) for (let i = 0; i < 4; i++) { ctx.fillRect(cx + o + i, cy - 4 + i, 2, 1); ctx.fillRect(cx + o + i, cy + 4 - i, 2, 1); }
+    }
+  }
 
   buttons(view) {
     const top = 5 + (view.safeTop || 0), r = view.w - 5;
@@ -91,6 +147,7 @@ export class UI {
     if (mode === 'title') return this.title(ctx, view, t, s, cx, top, bot);
     const g = s.game;
     this.hud(ctx, view, t, s, g, top, bot, cx);
+    if (mode === 'play') this.controls(ctx, view, t, s, g);
     if (mode === 'paused') {
       ctx.fillStyle = 'rgba(8,3,20,0.6)'; ctx.fillRect(0, 0, view.w, view.h);
       const y = Math.floor(view.h * 0.32);
@@ -127,7 +184,7 @@ export class UI {
     }
     if (s.canContinue) { this.rects.cont = button(ctx, 'ПРОДОЛЖИТЬ', cx, y, 2, true); y += 34; }
     this.rects.newg = button(ctx, 'НОВАЯ ИГРА', cx, y, s.canContinue ? 1 : 2, !s.canContinue);
-    if (Math.sin(t * 3) > -0.5) drawText(ctx, 'ВЕДИ ПАЛЬЦЕМ - ОГОНЁК ЛЕТИТ', cx, bot - 22, { color: DIM, outline: OUT, align: 'center' });
+    if (Math.sin(t * 3) > -0.5) drawText(ctx, 'ДЖОЙСТИК - ГДЕ УДОБНО ПАЛЬЦУ', cx, bot - 22, { color: DIM, outline: OUT, align: 'center' });
   }
 
   hud(ctx, view, t, s, g, top, bot, cx) {
