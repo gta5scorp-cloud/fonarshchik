@@ -49,7 +49,7 @@ const LANTERN_ROWS = [
   '.IIIII.',
   '..I.I..',
 ];
-function lanternSprite(color, lit, flick) {
+export function lanternSprite(color, lit, flick) {
   const base = LANTERN_RGB[color];
   const key = { ...IRON };
   if (lit) {

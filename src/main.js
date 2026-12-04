@@ -171,3 +171,5 @@ requestAnimationFrame(frame);
 
 // test hooks
 window.__fonar = { get game() { return game; }, get mode() { return mode; }, start: startGame, cam };
+
+if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js').catch(() => { });

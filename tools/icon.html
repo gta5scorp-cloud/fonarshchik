@@ -1,0 +1,42 @@
+<!DOCTYPE html><html><body style="margin:0;background:#000">
+<script type="module">
+import { lanternSprite, drawFirefly } from '../src/sprites.js';
+const B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => v / 16);
+const bay = (x, y) => B[(y & 3) * 4 + (x & 3)];
+const SKY = [[10, 6, 34], [32, 14, 72], [70, 22, 104], [140, 38, 118], [220, 84, 120]];
+function make(N, k, out) {
+  const c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d');
+  const img = g.createImageData(N, N);
+  const cx = N / 2, cy = N * 0.44;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const t = y / (N - 1) * (SKY.length - 1), i = Math.floor(t), f = t - i;
+    let col = SKY[Math.min(SKY.length - 1, i + (f > bay(x, y) ? 1 : 0))].slice();
+    // stepped halo around the lantern
+    const d = Math.hypot(x - cx, (y - cy) * 0.9) / (N * 0.42);
+    const h = Math.max(0, 1 - d), q = Math.floor(h * 6 + bay(x, y) * 0.35) / 6;
+    col = col.map((v, j) => Math.min(255, v + [255, 170, 70][j] * q * 0.55));
+    const p = (y * N + x) * 4; img.data[p] = col[0]; img.data[p + 1] = col[1]; img.data[p + 2] = col[2]; img.data[p + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  // stars
+  g.fillStyle = '#fff';
+  for (const [sx, sy] of [[0.12, 0.1], [0.82, 0.14], [0.2, 0.3], [0.9, 0.36], [0.68, 0.06], [0.08, 0.5]]) g.fillRect(Math.round(sx * N), Math.round(sy * N), 1, 1);
+  // roofs silhouette
+  g.fillStyle = 'rgb(18,8,36)';
+  const roof = (x0, w, base) => { for (let i = 0; i < w; i++) { const hh = Math.min(i, w - 1 - i); g.fillRect(x0 + i, base - hh, 1, N - base + hh); } };
+  roof(-2, Math.round(N * 0.42), Math.round(N * 0.9)); roof(Math.round(N * 0.6), Math.round(N * 0.5), Math.round(N * 0.93));
+  g.fillStyle = 'rgb(255,190,90)'; g.fillRect(Math.round(N * 0.14), Math.round(N * 0.92), 2, 2); g.fillRect(Math.round(N * 0.8), Math.round(N * 0.95), 2, 2);
+  // lantern (scaled sprite)
+  const spr = lanternSprite('amber', true, 2);
+  g.imageSmoothingEnabled = false;
+  g.drawImage(spr, Math.round(cx - spr.width * k / 2), Math.round(cy - spr.height * k / 2), spr.width * k, spr.height * k);
+  // firefly
+  const ff = document.createElement('canvas'); ff.width = ff.height = 9; drawFirefly(ff.getContext('2d'), 4, 4, 0.2);
+  const fk = Math.max(1, Math.round(k * 0.6));
+  g.drawImage(ff, Math.round(cx + spr.width * k / 2 + N * 0.02), Math.round(cy - N * 0.18), 9 * fk, 9 * fk);
+  const o = document.createElement('canvas'); o.width = o.height = out; const og = o.getContext('2d');
+  og.imageSmoothingEnabled = false; og.drawImage(c, 0, 0, out, out);
+  return o.toDataURL('image/png');
+}
+window.icons = { i180: make(45, 2, 180), i512: make(64, 3, 512) };
+</script></body></html>
