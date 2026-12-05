@@ -4,6 +4,7 @@
 // open:true = the whole shared border is removed (one continuous space, used in the hub).
 // gate:'wind' = a wall of wind in the tunnel that only a dash breaks through,
 // gate:'flame' = thorny vines (or webs underground) that only the pink flame burns.
+// gate:'ghost' = a ghost wall only the ghost light passes, gate:'seal' = the clock tower's sealed door.
 export const ROOMS = [
   // --- Нижний город (hub) ---
   { id: 'hub-alley-w', zone: 'hub', cx: 0, cy: 0, w: 1, h: 1, name: 'ЗАПАДНЫЙ ПЕРЕУЛОК',
@@ -26,7 +27,7 @@ export const ROOMS = [
     content: { enemies: [['flyer', 2], ['crawler', 2]] },
     exits: [{ to: 'cat-grotto' }, { to: 'cat-spitters' }] },
   { id: 'cat-grotto', zone: 'catacombs', cx: 3, cy: -1, w: 1, h: 1, name: 'ГРИБНОЙ ГРОТ', mushrooms: true,
-    content: { enemies: [['crawler', 2]] }, exits: [] },
+    content: { enemies: [['crawler', 2]] }, exits: [{ to: 'cat-chapel', gate: 'ghost' }] },
   { id: 'cat-crypt', zone: 'catacombs', cx: 0, cy: -2, w: 1, h: 1, name: 'КРИПТА',
     content: { great: 'crypt' },
     exits: [{ to: 'cat-bones' }, { to: 'cat-tunnels' }] },
@@ -66,7 +67,7 @@ export const ROOMS = [
     content: { enemies: [['moth', 2], ['spitter', 1]] },
     exits: [{ to: 'roof-laundry' }, { to: 'roof-clock', gate: 'flame' }] },
   { id: 'roof-clock', zone: 'roofs', cx: 7, cy: 1, w: 1, h: 1, name: 'ПОДНОЖИЕ БАШНИ',
-    content: { items: [['ember', 'ember-clock']], sign: 'clocktower' } },
+    content: { items: [['ember', 'ember-clock']], sign: 'clocktower' }, exits: [{ to: 'clock-hall', gate: 'seal' }] },
   { id: 'roof-laundry', zone: 'roofs', cx: 6, cy: 2, w: 1, h: 1, name: 'СУШИЛЬНИ', windy: 1,
     content: { enemies: [['moth', 2], ['flyer', 1]] },
     exits: [{ to: 'roof-bridge' }, { to: 'roof-cliff', gate: 'wind' }] },
@@ -90,14 +91,40 @@ export const ROOMS = [
     content: { items: [['shard', 'shard-dovecote']], enemies: [['moth', 2]] } },
   { id: 'roof-attic', zone: 'roofs', cx: 7, cy: 4, w: 1, h: 1, name: 'ЗАБЫТЫЙ ЧЕРДАК',
     content: { items: [['shard', 'shard-attic']] } },
+
+  // --- Часовая башня: the inside of the great clock — brass girders, turning gears, pendulums ---
+  { id: 'clock-hall', zone: 'clock', cx: 8, cy: 1, w: 1, h: 1, name: 'ПРИВРАТНЫЙ ЗАЛ',
+    content: { enemies: [['cog', 2], ['flyer', 1]] },
+    exits: [{ to: 'clock-works' }, { to: 'clock-pendulums' }] },
+  { id: 'clock-works', zone: 'clock', cx: 9, cy: 1, w: 1, h: 1, name: 'ШЕСТЕРНИ',
+    content: { great: 'gears' }, exits: [{ to: 'clock-stair' }, { to: 'clock-vault', gate: 'ghost' }] },
+  { id: 'clock-pendulums', zone: 'clock', cx: 8, cy: 2, w: 1, h: 1, name: 'ЗАЛ МАЯТНИКОВ', pendulums: 3,
+    content: { enemies: [['cog', 2]] }, exits: [{ to: 'clock-archive' }] },
+  { id: 'clock-stair', zone: 'clock', cx: 9, cy: 2, w: 1, h: 1, name: 'ВИНТОВАЯ ЛЕСТНИЦА',
+    content: { enemies: [['cog', 2], ['moth', 1]] }, exits: [{ to: 'clock-cuckoo' }] },
+  { id: 'clock-archive', zone: 'clock', cx: 8, cy: 3, w: 1, h: 1, name: 'АРХИВ ЧАСОВЩИКА',
+    content: { items: [['ember', 'ember-archive']], enemies: [['spitter', 2], ['cog', 1]] },
+    exits: [{ to: 'clock-cuckoo', gate: 'dash' }] },
+  { id: 'clock-cuckoo', zone: 'clock', cx: 9, cy: 3, w: 1, h: 1, name: 'КУКУШКИН ПРОЛЁТ', pendulums: 2,
+    content: { enemies: [['cog', 2], ['flyer', 1]] }, exits: [{ to: 'clock-dial' }] },
+  { id: 'clock-dial', zone: 'clock', cx: 8, cy: 4, w: 2, h: 2, name: 'ЦИФЕРБЛАТ', arena: true,
+    content: { boss: 'keeper', great: 'dial' }, exits: [{ to: 'clock-echo', gate: 'ghost' }] },
+  { id: 'clock-echo', zone: 'clock', cx: 7, cy: 5, w: 1, h: 1, name: 'КОМНАТА ВЕРЫ',
+    content: { items: [['shard', 'shard-echo']] } },
+  { id: 'clock-vault', zone: 'clock', cx: 10, cy: 1, w: 1, h: 1, name: 'ЗАВОДНОЙ ТАЙНИК',
+    content: { items: [['shard', 'shard-vault']] } },
+  // behind a ghost wall in the catacombs: a forgotten chapel
+  { id: 'cat-chapel', zone: 'catacombs', cx: 4, cy: -1, w: 1, h: 1, name: 'ЗАБЫТАЯ ЧАСОВНЯ', mushrooms: true,
+    content: { items: [['ember', 'ember-chapel']] } },
 ];
 
 // cells with no room: rock, except the open sky above the hub's roofs (VOID: empty but impassable)
 export const skyCell = (cx, cy) => cy >= 2 && cx <= 2;
 
 export const START = { room: 'hub-street' };
-export const ZONE_NAMES = { hub: 'НИЖНИЙ ГОРОД', catacombs: 'КАТАКОМБЫ', roofs: 'КРЫШИ И МОСТЫ' };
+export const ZONE_NAMES = { hub: 'НИЖНИЙ ГОРОД', catacombs: 'КАТАКОМБЫ', roofs: 'КРЫШИ И МОСТЫ', clock: 'ЧАСОВАЯ БАШНЯ' };
 export const BOSSES = {
   spider: { room: 'cat-boss', great: 'arena', ability: 'dash', title: 'ПАУЧИХА-ТЕНЬ', sub: 'ХОЗЯЙКА КАТАКОМБ' },
   raven: { room: 'roof-arena', great: 'roost', ability: 'pink', title: 'ВОРОН-ТЕНЬ', sub: 'ВЛАДЫКА КРЫШ' },
+  keeper: { room: 'clock-dial', great: 'dial', ability: 'ghost', title: 'ХРАНИТЕЛЬ ЧАСОВ', sub: 'ОСТАНОВИВШИЙ ВРЕМЯ' },
 };

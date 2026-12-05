@@ -12,7 +12,9 @@ import { Joystick } from './input.js';
 import { UI } from './ui.js';
 import { Sound } from './audio.js';
 import { drawEnemyBase, drawEnemyEmit, drawShots, drawPickups, combatLights, drawBossBase, drawBossEmit, bossLights } from './enemy-art.js';
-import { drawLamplighter, drawItem, itemLight, drawBundle, drawResident, drawSleeperGlow } from './actors-art.js';
+import { drawLamplighter, drawItem, itemLight, drawBundle, drawResident, drawSleeperGlow, drawPendulum, drawVeraEcho } from './actors-art.js';
+import { sealDoorSprite } from './tiles.js';
+import { TILE } from './world.js';
 import { RESIDENTS, MEMORIES, memoryOf } from './story.js';
 import { drawText } from './font.js';
 import { Prologue, LAND } from './prologue.js';
@@ -126,6 +128,7 @@ function act(a) {
     case 'sound': sound.toggle(); break;
     case 'resume': mode = 'play'; break;
     case 'journal': mode = 'journal'; break;
+    case 'travel': mode = 'travel'; break;
     case 'mem-next': {
       const M = MEMORIES[memory.idx];
       if (memory.t < 0.3) break;
@@ -140,6 +143,7 @@ function act(a) {
     case 'new-confirmed': store.clear(); load(true); startPrologue(); break;
     case 'advance': game.advanceDialogue(); if (!game.dialogue) mode = 'play'; else sound.play('talk'); break;
     default:
+      if (a.startsWith('go-')) { if (game.travel(a.slice(3))) { centerCam(true); flash = 0.7; sound.play('chime'); renderer.ps.emit('burst', game.player.x, game.player.y, 40, { c: [255, 220, 140] }); } mode = 'play'; break; }
       if (a.startsWith('mem-')) { memory = { idx: +a.slice(4), page: 0, t: 0, from: 'journal' }; mode = 'memory'; break; }
       if (a.startsWith('buy-')) {
         const ok = game.buy(a.slice(4));
@@ -218,8 +222,11 @@ function handleEvents() {
       case 'room': break;
       case 'zone': banner = { text: ZONE_NAMES[e.zone], sub: (game.room && game.room.zone === e.zone) ? game.room.name : '', t: 0 }; sound.zone(e.zone); break;
       case 'boss': {
-        const raven = e.boss === 'raven';
-        if (e.what === 'roar') { sound.play(raven ? 'caw' : 'roar'); sound.bossMusic(true); shake = 0.6; banner = { text: BOSSES[e.boss].title, sub: BOSSES[e.boss].sub, t: 0 }; }
+        const raven = e.boss === 'raven', keeper = e.boss === 'keeper';
+        if (keeper && e.what === 'tell') { sound.play(e.name === 'chime' ? 'chime' : 'tell'); break; }
+        if (keeper && e.what === 'attack' && e.name === 'chime') { sound.play('web'); shake = Math.max(shake, 0.2); break; }
+        if (keeper && e.what === 'attack' && e.name === 'reverse') { sound.play('dash'); break; }
+        if (e.what === 'roar') { sound.play(raven ? 'caw' : keeper ? 'chime' : 'roar'); if (keeper) sound.play('roar'); sound.bossMusic(true); shake = 0.6; banner = { text: BOSSES[e.boss].title, sub: BOSSES[e.boss].sub, t: 0 }; }
         else if (e.what === 'slam') { sound.play('slam'); shake = 0.35; }
         else if (e.what === 'tell') sound.play(raven ? 'caw' : 'tell');
         else if (e.what === 'attack' && (e.name === 'web' || e.name === 'feathers')) sound.play('web');
@@ -236,6 +243,12 @@ function handleEvents() {
         break;
       }
       case 'ability': sound.play('ability'); break;
+      case 'unseal': {
+        const p = wpx(e); sound.play('great'); sound.play('chime'); flash = 0.6; shake = 0.4;
+        ps.emit('burst', p.x, p.y, 50, { c: [255, 120, 160] }); ps.emit('ember', p.x, p.y, 20, { c: [255, 200, 120] });
+        break;
+      }
+      case 'echo': sound.play('echo'); flash = 0.2; ps.emit('burst', e.x, e.y - 6, 30, { c: [170, 220, 255] }); break;
       case 'wake':
         sound.play('great'); flash = 0.25;
         ps.emit('burst', e.x, e.y - 4, 30, { c: [180, 230, 255] });
@@ -293,6 +306,13 @@ function sceneState(playing) {
     if (near && !o.R._greet) { o.R._greet = { t, i: ((o.R._gi = (o.R._gi || 0) + 1) - 1) % o.R.home.length }; }
     if (!near && o.R._greet && t - o.R._greet.t > 3.5) o.R._greet = null;
   }
+  // the clock tower: pendulums, the sealed door, Vera's echoes
+  const pends = g.world.pendulums.filter(pd => Math.abs(pd.x - cam.x - view.w / 2) < view.w && Math.abs(pd.y + pd.len / 2 - cam.y - view.h / 2) < view.h).map(pd => ({ pd, b: g.pendulum(pd) }));
+  for (const o of pends) lights.push({ x: o.b.x, y: o.b.y, rgb: [0.5, 0.36, 0.14], r: 14 });
+  const sg = g.sealGate, door = sg && (() => { const xs = sg.tiles.map(q => q[0]), ys = sg.tiles.map(q => q[1]); return { x: Math.round((Math.min(...xs) + Math.max(...xs) + 1) / 2 * TS) - 28, y: -Math.min(...ys) * TS }; })();
+  const echoes = g.echoesShown().map(e => ({ x: e.x * TS + 4, y: -e.y * TS })).filter(o => onScr(o.x, o.y));
+  for (const o of echoes) lights.push({ x: o.x, y: o.y - 8, rgb: [0.4, 0.6, 0.9], r: 20 });
+  const ghostOn = g.player.abilities.has('ghost');
   const bosses = g.bosses.filter(b => b.alive && Math.abs(b.x - cam.x - view.w / 2) < view.w && Math.abs(b.y - cam.y - view.h / 2) < view.h);
   for (const b of bosses) lights.push(...bossLights(b));
   if (g.bundle) lights.push({ x: g.bundle.x, y: g.bundle.y, rgb: [0.8, 0.5, 0.2], r: 14 });
@@ -310,6 +330,8 @@ function sceneState(playing) {
       for (const o of homes) drawResident(c, o.R, o.x - cm.x, o.y - cm.y, tt, false);
       for (const e of live) drawEnemyBase(c, e, cm, tt);
       for (const b of bosses) drawBossBase(c, b, cm, tt);
+      for (const o of pends) drawPendulum(c, o.pd.x - cm.x, o.pd.y - cm.y, o.b.x - cm.x, o.b.y - cm.y, true, tt);
+      if (door && onScr(door.x, door.y)) { const spr = sealDoorSprite(g.seen.has('unsealed')); c.drawImage(spr, door.x - cm.x, door.y - spr.height - cm.y); }
     },
     drawEmit: (c, cm, tt) => {
       drawLamplighter(c, n, cm, tt, false);
@@ -320,6 +342,9 @@ function sceneState(playing) {
       drawShots(c, g.combat, cm, tt);
       drawPickups(c, g.combat, cm, tt);
       for (const o of sleepers) drawSleeperGlow(c, o.x - cm.x, o.y - cm.y, tt);
+      for (const o of pends) drawPendulum(c, o.pd.x - cm.x, o.pd.y - cm.y, o.b.x - cm.x, o.b.y - cm.y, false, tt);
+      for (const o of echoes) drawVeraEcho(c, o.x - cm.x, o.y - cm.y, tt);
+      ghostShimmer(c, cm, tt, ghostOn);
       for (const o of homes) {
         const gr = o.R._greet; if (!gr || tt - gr.t > 3.5) continue;
         const lines = o.R.home[gr.i].split('\n');
@@ -327,6 +352,20 @@ function sceneState(playing) {
       }
     },
   };
+}
+
+// ghost walls shimmer: slow drifting motes over the tiles (brighter once the flame has the ghost light)
+function ghostShimmer(c, cm, tt, on) {
+  const w = game.world, x0 = Math.floor(cm.x / TS), x1 = Math.ceil((cm.x + view.w) / TS), yT = Math.floor(-cm.y / TS), yB = Math.floor(-(cm.y + view.h) / TS);
+  for (const gt of w.gates) {
+    if (gt.kind !== 'ghost') continue;
+    for (const [x, y] of gt.tiles) {
+      if (x < x0 || x > x1 || y > yT || y < yB || w.get(x, y) !== TILE.GHOST) continue;
+      const ph = (tt * 0.7 + ((x * 7 + y * 13) % 10) / 10) % 1;
+      c.fillStyle = `rgba(170,220,255,${(on ? 0.7 : 0.35) * Math.sin(ph * Math.PI)})`;
+      c.fillRect(Math.round(x * TS + 2 + ((x * 3 + y) % 5) - cm.x), Math.round(-(y + 1) * TS + 7 - ph * 8 - cm.y), 1, 1);
+    }
+  }
 }
 
 // streaks of air inside visible winds (denser and brighter in walls of wind), and the raven's gust
@@ -414,6 +453,7 @@ if (params.has('prologue')) startPrologue();
 else if (params.has('play') || params.has('room')) {
   if (params.has('dash')) game.player.abilities.add('dash');
   if (params.has('pink')) { game.player.abilities.add('pink'); game.combat.pink = true; }
+  if (params.has('ghost')) game.player.abilities.add('ghost');
   if (params.has('room')) { const r = game.world.byId[params.get('room')]; game.player.x = r.anchor.x * TS + 4; game.player.y = -(r.anchor.y + 1) * TS + 4; centerCam(true); }
   if (params.has('met')) game.met = true;
   startPlay();

@@ -14,7 +14,7 @@ export const ZONE_COL = {
   roofs: { open: [24, 64, 72], edge: [110, 230, 200], name: [140, 240, 210] },
   clock: { open: [72, 52, 24], edge: [240, 200, 100], name: [255, 220, 140] },
 };
-const GATE_COL = { [TILE.PLANK]: [196, 128, 64], [TILE.THORN]: [240, 90, 170], [TILE.WEB]: [230, 226, 246] };
+const GATE_COL = { [TILE.PLANK]: [196, 128, 64], [TILE.THORN]: [240, 90, 170], [TILE.WEB]: [230, 226, 246], [TILE.GHOST]: [100, 240, 220] };
 export const ZOOMS = [0.5, 1, 2];
 
 export class MiniMap {
@@ -136,7 +136,7 @@ export class MiniMap {
     }
     // gates still shut: a pulsing mark in the colour of the ability they need
     for (const gt of w.gates) {
-      const open = gt.kind === 'wind' ? g.player.abilities.has('dash') : gt.tiles.every(([x, y]) => !isSolid(w.get(x, y)));
+      const open = gt.kind === 'wind' ? g.player.abilities.has('dash') : gt.kind === 'ghost' ? g.player.abilities.has('ghost') : gt.tiles.every(([x, y]) => !isSolid(w.get(x, y)));
       if (open || !gt.tiles.length) continue;
       const [tx, ty] = gt.tiles[Math.floor(gt.tiles.length / 2)];
       const r = w.roomAt(tx, ty), o = w.byId[gt.from], q = w.byId[gt.to];

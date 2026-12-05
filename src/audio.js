@@ -99,6 +99,8 @@ export class Sound {
       case 'caw': this._sweep(720, 380, 'sawtooth', t, 0.22, 0.09); this._sweep(680, 330, 'sawtooth', t + 0.26, 0.28, 0.08); this._noise(t, 0.5, 0.08, 1400, 2); break;
       case 'burn': this._noise(t, 0.18, 0.07, 2200, 1.5, 'bandpass', 900); break;
       case 'ui': this._tone(880, 'sine', t, 0.08, 0.05); break;
+      case 'chime': for (const [i, f] of [392, 587.33, 783.99].entries()) { this._tone(f, 'sine', t + i * 0.02, 2.2, 0.08); this._tone(f * 2.76, 'sine', t + i * 0.02, 0.8, 0.02); } break;
+      case 'echo': for (const [i, f] of [659.25, 783.99, 987.77, 1318.5].entries()) { this._tone(f, 'sine', t + i * 0.18, 1.8, 0.05); this._tone(f * 1.003, 'sine', t + i * 0.18 + 0.05, 1.8, 0.03); } break;
     }
   }
 
@@ -133,6 +135,7 @@ export class Sound {
         hub: this._bed([[130.81, -4], [196, 3], [261.63, 6], [329.63, -2]], 'triangle', 900, 0.05),
         catacombs: this._bed([[55, 0], [82.41, 4], [110, -3], [130.81, 5]], 'sawtooth', 260, 0.06),
         roofs: this._bed([[146.83, -3], [220, 4], [277.18, -6], [329.63, 3], [440, 0]], 'sine', 1400, 0.05), // airy D lydian
+        clock: this._bed([[98, 0], [146.83, -4], [196, 5], [233.08, -3], [293.66, 2]], 'triangle', 700, 0.045), // G minor, warm brass
         boss: this._bed([[73.42, 0], [77.78, 6], [110, -5], [146.83, 3]], 'sawtooth', 700, 0),
       };
       const tick = () => { // hub twinkles, catacomb drips
@@ -144,6 +147,8 @@ export class Sound {
         setTimeout(tick, 1200 + Math.random() * 2600);
       };
       setTimeout(tick, 1500);
+      let tk = 0; // the clock tower ticks in time
+      setInterval(() => { if (this.ac && this.cur === 'clock' && !this.muted) { const t = this.ac.currentTime; this._tone(tk++ % 2 ? 1760 : 1320, 'square', t, 0.025, 0.012); this._noise(t, 0.03, 0.03, 4000, 4); } }, 500);
     }
     this.cur = name;
     const t = this.ac.currentTime;

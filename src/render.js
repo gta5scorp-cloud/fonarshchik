@@ -120,6 +120,8 @@ export class Lighting {
         const c = n255(WINDOW_LIGHT[d.hue], 0.72);
         L.addSource(d.x - left, top - d.y, c); L.addSource(d.x + 1 - left, top - d.y - 1, c);
         glows.push({ x: d.x * TS + 8, y: -(d.y + 1) * TS - 1, rgb: n255(WINDOW_LIGHT[d.hue], 0.5), r: 14 });
+      } else if (d.kind === 'gear') { // the clockwork gives off a faint warm glow of polished brass
+        L.addSource(d.x - left, top - d.y, [0.2, 0.13, 0.06]);
       } else if (d.kind === 'mushroom' || d.kind === 'crystal') {
         const pulse = 0.75 + 0.25 * Math.sin(t * 2 + d.v * 20);
         const c = n255(MUSHROOM_LIGHT[d.hue], 0.7 * pulse);

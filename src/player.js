@@ -104,18 +104,21 @@ export class Player {
     let a = 0;
     const [tx0, ty1] = tileOf(x - R, y - R), [tx1, ty0] = tileOf(x + R, y + R);
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-      if (!isSolid(world.get(tx, ty))) continue;
+      if (!this._solid(world.get(tx, ty))) continue;
       const ox = Math.min(x + R, (tx + 1) * 8) - Math.max(x - R, tx * 8), oy = Math.min(y + R, -ty * 8) - Math.max(y - R, -(ty + 1) * 8);
       if (ox > 0 && oy > 0) a += ox * oy;
     }
     return a;
   }
 
+  // the ghost light passes ghost walls
+  _solid(t) { return isSolid(t) && !(t === TILE.GHOST && this.abilities.has('ghost')); }
+
   _free(world, x, y) {
     let blocked = false;
     for (const [px, py] of [[x - R, y - R], [x + R, y - R], [x - R, y + R], [x + R, y + R]]) {
       const [tx, ty] = tileOf(px, py), t = world.get(tx, ty);
-      if (!isSolid(t)) continue;
+      if (!this._solid(t)) continue;
       if (t === TILE.PLANK && this.dashT > 0) {
         world.set(tx, ty, TILE.AIR);
         if (this.onBreak) this.onBreak(tx, ty);

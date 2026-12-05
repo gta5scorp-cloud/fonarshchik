@@ -16,13 +16,13 @@ try {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e.stack || e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto(`http://localhost:${port}/index.html?nosw&nosave&play&dash&pink${from ? '&room=' + from : ''}`);
+  await page.goto(`http://localhost:${port}/index.html?nosw&nosave&play&dash&pink&ghost${from ? '&room=' + from : ''}`);
   await page.waitForTimeout(800);
   await page.evaluate((from) => {
     const F = window.__fonar, TS = 8;
-    const order = ['hub-street', 'hub-alley-w', 'cat-shaft', 'cat-flooded', 'cat-grotto', 'cat-crypt', 'cat-bones', 'cat-spitters', 'cat-secret1', 'cat-tunnels', 'cat-secret2', 'cat-deep', 'cat-preboss', 'cat-dead', 'cat-boss', 'cat-cocoon', 'hub-roofs', 'roofs-gate', 'roof-entry', 'roof-slope', 'roof-market', 'roof-clock', 'roof-laundry', 'roof-cliff', 'roof-dovecote', 'roof-bridge', 'roof-chimneys', 'roof-vanes', 'roof-belfry', 'roof-arena', 'roof-attic'];
+    const order = ['hub-street', 'hub-alley-w', 'cat-shaft', 'cat-flooded', 'cat-grotto', 'cat-crypt', 'cat-bones', 'cat-spitters', 'cat-secret1', 'cat-tunnels', 'cat-secret2', 'cat-deep', 'cat-preboss', 'cat-dead', 'cat-boss', 'cat-cocoon', 'hub-roofs', 'roofs-gate', 'roof-entry', 'roof-slope', 'roof-market', 'roof-clock', 'roof-laundry', 'roof-cliff', 'roof-dovecote', 'roof-bridge', 'roof-chimneys', 'roof-vanes', 'roof-belfry', 'roof-arena', 'roof-attic', 'roof-clock', 'clock-hall', 'clock-works', 'clock-vault', 'clock-stair', 'clock-pendulums', 'clock-archive', 'clock-cuckoo', 'clock-dial', 'clock-echo'];
     const st = window.__bot = { i: from ? Math.max(0, order.indexOf(from)) : 0, visited: [], frames: 0, path: null, repath: 0 };
-    const pass = (w, x, y) => { const t = w.get(x, y); return t === 0 || t === 9 || t === 10 || t === 14 || t === 15; };
+    const pass = (w, x, y) => { const t = w.get(x, y); return t === 0 || t === 9 || t === 10 || t === 14 || t === 15 || t === 18 || (t === 16 && x > 280 && y > 0); };
     const clear = (w, x, y) => pass(w, x, y) && pass(w, x + 1, y) && pass(w, x - 1, y) && pass(w, x, y + 1) && pass(w, x, y - 1);
     function bfs(w, sx, sy, room, ok = clear) {
       const key = (x, y) => (y - w.yMin) * w.W + x, prev = new Map([[key(sx, sy), -1]]), q = [[sx, sy]];

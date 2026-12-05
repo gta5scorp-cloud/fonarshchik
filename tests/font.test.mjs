@@ -21,3 +21,12 @@ test('the UI has the new screens and no endless-mode text', () => {
   for (const s of ['ПРОДОЛЖИТЬ', 'НОВАЯ ИГРА', 'ТОЧНО? ПРОГРЕСС ПРОПАДЁТ', 'КАРТА', 'ПАУЗА']) assert.ok(src.includes(s), s);
   assert.ok(!src.includes('РЕКОРД'));
 });
+
+test('every story line, room name and boss title has glyphs in the pixel font', async () => {
+  const { hasGlyph } = await import('../src/font.js');
+  const s = await import('../src/story.js'), d = await import('../src/dialogue.js'), m = await import('../src/map.js');
+  const txt = [s.RESIDENTS.flatMap(r => [r.name, ...r.lines, ...r.home]), s.MEMORIES.flatMap(x => x.lines), s.ECHOES.flatMap(x => x.lines),
+    Object.values(d.LINES).flat(), d.SHOP.map(x => x.name), m.ROOMS.map(r => r.name), Object.values(m.BOSSES).flatMap(b => [b.title, b.sub])].flat().join('');
+  const miss = [...new Set([...txt].filter(c => c !== '\n' && c !== ' ' && !hasGlyph(c)))];
+  assert.deepEqual(miss, []);
+});

@@ -4,7 +4,7 @@ import { ZONE_NAMES } from './map.js';
 import { SHOP } from './dialogue.js';
 import { pipSprite } from './actors-art.js';
 import { MiniMap } from './minimap.js';
-import { MEMORIES, RESIDENTS, goal } from './story.js';
+import { MEMORIES, RESIDENTS, ECHOES, goal } from './story.js';
 import { drawVignette, VW, VH } from './vignette.js';
 
 const GOLD = [[255, 244, 190], [255, 160, 60]];
@@ -13,7 +13,7 @@ const DIM = [190, 170, 230];
 const OUT = [20, 8, 34];
 const RED = [[255, 170, 170], [230, 70, 90]];
 const BTN = 15;
-const SPEAKER = { intro: 'ФОНАРЩИК ФОМА', lamplighterRoofs: 'ФОНАРЩИК ФОМА', lamplighterPink: 'ФОНАРЩИК ФОМА', dashGot: 'ГОЛОС ФОНАРЯ', pinkGot: 'ГОЛОС ФОНАРЯ' };
+const SPEAKER = { intro: 'ФОНАРЩИК ФОМА', lamplighterRoofs: 'ФОНАРЩИК ФОМА', lamplighterPink: 'ФОНАРЩИК ФОМА', dashGot: 'ГОЛОС ФОНАРЯ', pinkGot: 'ГОЛОС ФОНАРЯ', ghostGot: 'ГОЛОС ФОНАРЯ', lamplighterGhost: 'ФОНАРЩИК ФОМА', clockIntro: 'ГОЛОС ФОНАРЯ' };
 
 function panel(ctx, x, y, w, h, hot = false) {
   x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
@@ -131,7 +131,12 @@ export class UI {
     if (mode === 'play') {
       if (inside(b.pause)) return 'pause';
       if (inside(b.map)) return 'map';
+      if (inside(R.travel)) return 'travel';
       return null;
+    }
+    if (mode === 'travel') {
+      for (const k of Object.keys(R)) if (k.startsWith('go-') && inside(R[k])) return k;
+      return inside(R.leave) ? 'close' : null;
     }
     if (mode === 'title') {
       if (inside(b.sound)) return 'sound';
@@ -171,6 +176,8 @@ export class UI {
     const g = s.game; s.mode = mode;
     this.hud(ctx, view, t, s, g, top, bot, cx);
     if (mode === 'play') this.controls(ctx, view, t, s, g);
+    if (mode === 'play' && g.canTravel()) this.rects.travel = button(ctx, 'ПУТЬ', cx, bot - 46, 1, true);
+    if (mode === 'travel') this.travel(ctx, view, t, g, cx);
     if (mode === 'paused') {
       ctx.fillStyle = 'rgba(8,3,20,0.6)'; ctx.fillRect(0, 0, view.w, view.h);
       const y = Math.floor(view.h * 0.32);
@@ -291,6 +298,20 @@ export class UI {
     this.rects.leave = button(ctx, 'УЙТИ', cx, y + h - 24);
   }
 
+  // the path of the lanterns: every burning Great lantern, a tap carries the flame there
+  travel(ctx, view, t, g, cx) {
+    ctx.fillStyle = 'rgba(8,3,20,0.55)'; ctx.fillRect(0, 0, view.w, view.h);
+    const spots = g.travelSpots(), w = Math.min(view.w - 16, 220), h = 62 + spots.length * 20, x = cx - w / 2, y = Math.floor(view.h * 0.5 - h / 2);
+    panel(ctx, x, y, w, h, true);
+    drawText(ctx, 'ПУТЬ ФОНАРЕЙ', cx, y + 8, { color: GOLD, align: 'center' });
+    spots.forEach((sp, i) => {
+      const here = sp.id === g.atGreat, iy = y + 24 + i * 20;
+      if (here) drawText(ctx, sp.name + ' - ТЫ ЗДЕСЬ', cx, iy + 4, { color: [130, 120, 160], align: 'center' });
+      else this.rects['go-' + sp.id] = button(ctx, sp.name, cx, iy, 1, false);
+    });
+    this.rects.leave = button(ctx, 'ОТМЕНА', cx, y + h - 22);
+  }
+
   // a memory of the Lighthouse: a framed little scene and its lines, page by page
   memory(ctx, view, t, m, top, bot, cx) {
     if (!m) return;
@@ -336,13 +357,21 @@ export class UI {
       drawText(ctx, woke ? R.name : '? ? ?', xx, y, { color: woke ? [180, 230, 255] : [90, 80, 120], align: 'left' });
       if (col) y += 11;
     });
+    if (g.player.abilities.has('ghost')) { // Vera's echoes, once the ghost light shows them
+      y += 22;
+      drawText(ctx, 'ЭХО ВЕРЫ  ' + g.echoes.size + '/' + ECHOES.length, cx, y, { color: [120, 230, 220], align: 'center' }); y += 13;
+      for (const E of ECHOES) {
+        if (!g.echoes.has(E.id)) continue;
+        drawText(ctx, E.lines[0].split('\n')[0], cx, y, { color: [170, 220, 240], align: 'center' }); y += 11;
+      }
+    }
     this.rects.back = button(ctx, 'НАЗАД', cx, bot - 30);
   }
 
   map(ctx, view, t, g, top, bot, cx) {
     if (!this.minimap || this.minimap.world !== g.world) this.minimap = new MiniMap(g.world);
-    const SECRET = new Set(['cat-secret1', 'cat-secret2', 'cat-cocoon', 'roof-dovecote', 'roof-attic', 'roof-cliff', 'roof-clock']);
-    const known = (r) => g.visited.has(r.id) ? 'visited' : (!SECRET.has(r.id) && ((g.knownMap && r.zone === 'catacombs') || (g.knownRoofs && r.zone === 'roofs'))) ? 'known' : null;
+    const SECRET = new Set(['cat-secret1', 'cat-secret2', 'cat-cocoon', 'roof-dovecote', 'roof-attic', 'roof-cliff', 'roof-clock', 'clock-echo', 'clock-vault', 'cat-chapel']);
+    const known = (r) => g.visited.has(r.id) ? 'visited' : (!SECRET.has(r.id) && ((g.knownMap && r.zone === 'catacombs') || (g.knownRoofs && r.zone === 'roofs') || (g.knownClock && r.zone === 'clock'))) ? 'known' : null;
     Object.assign(this.rects, this.minimap.draw(ctx, view, t, g, top, bot, known));
   }
 }

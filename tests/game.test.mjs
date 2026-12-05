@@ -72,7 +72,7 @@ test('every four flame shards raise maxHp by one', () => {
   assert.equal(g.shards, 4);
   assert.equal(g.player.maxHp, 5);
   assert.equal(g.player.hp, 5);
-  for (const s of shards.slice(3)) { at(g, s); go(g); }
+  for (const s of shards.slice(3, 7)) { at(g, s); go(g); }
   while (g.dialogue) g.advanceDialogue();
   assert.equal(g.shards, 8);
   assert.equal(g.player.maxHp, 6);
@@ -259,4 +259,69 @@ test('old saves without the rooftop fields still load', () => {
   assert.ok(parsed);
   const g2 = new Game(1, mem(), parsed);
   assert.ok(g2.raven && g2.spider);
+});
+
+test('the clock tower seal melts for the pink flame and stays open after load', () => {
+  const st = mem(), g = new Game(1, st);
+  const gate = g.sealGate, [x, y] = gate.tiles[0];
+  g.player.x = (x - 3) * 8 + 4; g.player.y = -(gate.tiles[2][1] + 1) * 8 + 4;
+  go(g, 3);
+  assert.ok(gate.tiles.every(([a, b]) => g.world.get(a, b) !== 0), 'no pink: still sealed');
+  g.player.abilities.add('pink'); step(g);
+  assert.ok(g.seen.has('unsealed'));
+  assert.ok(gate.tiles.every(([a, b]) => g.world.get(a, b) === 0));
+  const g2 = new Game(1, st, parseSave(st.raw));
+  assert.ok(gate.tiles.every(([a, b]) => g2.world.get(a, b) === 0));
+});
+
+test('defeating the clock keeper grants the ghost light; ghost walls let only it through', () => {
+  const st = mem(), g = new Game(1, st);
+  const gw = g.world.gates.find(t => t.kind === 'ghost'), [gx, gy] = gw.tiles[0];
+  const p = g.player;
+  assert.equal(p._free(g.world, gx * 8 + 4, -(gy + 1) * 8 + 4), false);
+  g.keeper.active = true; g.keeper.onHit(999); g.keeper.update(1 / 60, g.ctx());
+  assert.equal(g.keeper, null);
+  assert.ok(p.abilities.has('ghost'));
+  assert.equal(g.pendingMemory, 'dial');
+  assert.ok(g.world.lanterns.find(l => l.id === 'dial').lit);
+  assert.equal(p._free(g.world, gx * 8 + 4, -(gy + 1) * 8 + 4), true);
+  assert.equal(g.progress().rings, 1);
+  const d = parseSave(st.raw);
+  assert.equal(d.keeper, true);
+  const g2 = new Game(1, st, d);
+  assert.equal(g2.keeper, null);
+});
+
+test("Vera's echoes: only the ghost light shows them; the last opens her memory", () => {
+  const st = mem(), g = new Game(1, st);
+  assert.equal(g.echoesShown().length, 0);
+  g.player.abilities.add('ghost');
+  assert.equal(g.echoesShown().length, 4);
+  for (const e of g.world.echoes) { g.player.x = e.x * 8 + 4; g.player.y = -(e.y + 1) * 8 - 2; go(g, 2); }
+  while (g.dialogue) g.advanceDialogue();
+  assert.equal(g.echoes.size, 4);
+  assert.ok(g.memories.has('vera'));
+  assert.deepEqual(parseSave(st.raw).echoes.length, 4);
+});
+
+test('a pendulum bob hurts the flame', () => {
+  const g = new Game(1, mem());
+  const pd = g.world.pendulums[0], b = g.pendulum(pd);
+  g.player.x = b.x; g.player.y = b.y;
+  const hp = g.player.hp; step(g);
+  assert.ok(g.player.hp < hp);
+});
+
+test('after waking Tikhon the flame travels between burning Great lanterns', () => {
+  const g = new Game(1, mem());
+  go(g, 2);
+  assert.equal(g.canTravel(), false);
+  g.woke.add('tikhon');
+  const crypt = g.world.lanterns.find(l => l.id === 'crypt'); crypt.lit = true;
+  go(g, 1);
+  assert.equal(g.canTravel(), true);
+  assert.equal(g.travel('crypt'), true);
+  assert.equal(g.lastGreat, 'crypt');
+  assert.equal(g.world.roomAt(Math.floor(g.player.x / 8), -Math.floor(g.player.y / 8) - 1).id, 'cat-crypt');
+  assert.equal(g.travel('dial'), false, 'not to a lantern that does not burn');
 });

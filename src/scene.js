@@ -48,6 +48,7 @@ export class SceneRenderer {
     const outdoors = -(cam.y + view.h * 0.5) / 8 > 2;
     sc.clearRect(0, 0, view.w, view.h);
     drawTiles(sc, this.cache, cam, view, 'wall');
+    drawDecor(sc, world, cam, view, t, 'wall', wind);
     drawTiles(sc, this.cache, cam, view, 'front');
     drawDecor(sc, world, cam, view, t, 'base', wind);
     if (state.drawBase) state.drawBase(sc, cam, t);

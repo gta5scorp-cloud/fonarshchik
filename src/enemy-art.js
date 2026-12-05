@@ -26,6 +26,26 @@ const SPITTER = [
   ['..rrrrrr..', '.rmmmmmmr.', 'rmmmmmmmmr', 'rmmddddmmr', 'rmd....dmr', 'rmmddddmmr', 'rmmmmmmmmr', '.kdmmmmdk.', 'kkdkddkdkk', '.k.k..k.k.'],
 ];
 
+// cog: a little brass gear with one shadow eye; 8 turning frames, cached (white when hit)
+const cogCache = new Map();
+function cogFrame(f, flash) {
+  const k = f + (flash ? 'f' : ''); let c = cogCache.get(k);
+  if (c) return c;
+  c = document.createElement('canvas'); c.width = c.height = 13;
+  const g = c.getContext('2d'), C = [[40, 24, 14], [110, 70, 26], [176, 126, 46], [236, 196, 100]];
+  for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) {
+    const r = Math.hypot(i, j), a = Math.atan2(j, i) - f / 8 * (Math.PI / 4);
+    const ph = ((a / (Math.PI / 4)) % 1 + 1) % 1, tooth = ph > 0.25 && ph < 0.75;
+    if (r > 6.2 || (r > 4.6 && !tooth)) continue;
+    const lit = -(i + j) / 8;
+    let col = r > 4.6 ? C[lit > 0 ? 3 : 2] : r > 3.6 ? C[1] : C[lit > 0.1 ? 3 : lit > -0.3 ? 2 : 1];
+    if (r < 2.2) col = [16, 8, 26];
+    g.fillStyle = `rgb(${flash ? '255,250,255' : col.join(',')})`; g.fillRect(6 + i, 6 + j, 1, 1);
+  }
+  cogCache.set(k, c);
+  return c;
+}
+
 function body(id, rows, flash) { return art(id + (flash ? ':f' : ''), rows, flash ? flashKey(B) : B); }
 
 export function drawEnemyBase(ctx, e, cam, t) {
@@ -43,6 +63,12 @@ export function drawEnemyBase(ctx, e, cam, t) {
   } else if (e.kind === 'spitter') {
     const fr = e.cd < 0.5 || e.shot > 0 ? 1 : 0;
     ctx.drawImage(body('sp' + fr, SPITTER[fr], f), x - 5, y - 6);
+  } else if (e.kind === 'cog') {
+    const sp = e.wind > 0 ? 30 : e.lunge > 0 ? 20 : 6;
+    e.rot = (e.rot || 0) + sp * (1 / 60);
+    const fr = Math.floor(e.rot) % 8;
+    const jit = e.wind > 0 ? Math.round(Math.sin(t * 70)) : 0;
+    ctx.drawImage(cogFrame(fr, f), x - 6 + jit, y - 6);
   } else if (e.kind === 'moth') {
     const fr = Math.floor(e.t * 14 + e.hx) % 2;
     ctx.drawImage(art('moth' + fr + (f ? 'f' : ''), MOTH[fr], f ? flashKey(MKEY) : MKEY), x - 3, y - 2);
@@ -74,6 +100,10 @@ export function drawEnemyEmit(ctx, e, cam, t) {
     const c = e.aim ? [255, 210, 90] : [200, 120, 255];
     eye(ctx, x - 1, y - 2, c); eye(ctx, x, y - 2, c);
     if (e.cd < 0.5) { ctx.fillStyle = 'rgba(200,90,255,0.6)'; ctx.fillRect(x - 1, y - 1, 3, 2); }
+  } else if (e.kind === 'cog') {
+    const c = e.wind > 0 ? [255, 240, 160] : [200, 110, 255];
+    eye(ctx, x, y, c); eye(ctx, x - 1, y, c, 0.6);
+    if (e.wind > 0) { ctx.fillStyle = 'rgba(255,220,120,0.35)'; ctx.fillRect(x - 2, y - 2, 5, 5); }
   } else if (e.kind === 'moth') {
     eye(ctx, x - 1, y - 1, [120, 255, 230], 0.9); eye(ctx, x + 1, y - 1, [120, 255, 230], 0.9);
     if (Math.sin(e.t * 5 + e.hx) > 0.6) eye(ctx, x + Math.round(Math.sin(e.t * 3) * 3), y + 3, [230, 210, 255], 0.5); // wing dust
@@ -88,6 +118,11 @@ export function drawShots(ctx, combat, cam, t) {
       const d = Math.hypot(s.vx, s.vy) || 1, ux = s.vx / d, uy = s.vy / d;
       for (let k = -3; k <= 2; k++) { ctx.fillStyle = k === 2 ? 'rgb(255,120,220)' : k < -1 ? 'rgb(90,40,120)' : 'rgb(30,14,50)'; ctx.fillRect(Math.round(x + ux * k), Math.round(y + uy * k), 1, 1); }
       ctx.fillStyle = 'rgba(255,90,210,0.6)'; ctx.fillRect(Math.round(x - uy), Math.round(y + ux), 1, 1); ctx.fillRect(Math.round(x + uy), Math.round(y - ux), 1, 1);
+    } else if (s.hostile && s.cog) { // a spinning brass splinter with a violet spark of shadow
+      const a = t * 14 + s.x * 0.1, ux = Math.round(Math.cos(a) * 2), uy = Math.round(Math.sin(a) * 2);
+      ctx.fillStyle = 'rgb(150,100,40)'; ctx.fillRect(x - ux, y - uy, 1, 1); ctx.fillRect(x + ux, y + uy, 1, 1);
+      ctx.fillStyle = 'rgb(255,220,130)'; ctx.fillRect(x, y, 1, 1);
+      ctx.fillStyle = 'rgba(200,110,255,0.7)'; ctx.fillRect(x - Math.round(s.vx * 0.03), y - Math.round(s.vy * 0.03), 1, 1);
     } else if (s.hostile) {
       ctx.fillStyle = 'rgb(120,40,170)'; ctx.fillRect(x - 1, y - 1, 3, 3);
       ctx.fillStyle = 'rgb(230,120,255)'; ctx.fillRect(x - 1, y - 1, 2, 2);
@@ -132,6 +167,7 @@ const line = (ctx, x0, y0, x1, y1, c) => {
 export function drawBossBase(ctx, b, cam, t) {
   if (!b.alive) return;
   if (b.kind === 'raven') return drawRavenBase(ctx, b, cam, t);
+  if (b.kind === 'keeper') return drawKeeperBase(ctx, b, cam, t);
   const sh = b.shake > 0 ? Math.round(Math.sin(t * 60) * 1.5) : 0;
   const x = Math.round(b.x - cam.x) + sh, y = Math.round(b.y - cam.y);
   const ceil = Math.round(-(b.arena.y1 + 1) * 8 - cam.y);
@@ -165,6 +201,7 @@ export function drawBossBase(ctx, b, cam, t) {
 export function drawBossEmit(ctx, b, cam, t) {
   if (!b.alive) return;
   if (b.kind === 'raven') return drawRavenEmit(ctx, b, cam, t);
+  if (b.kind === 'keeper') return drawKeeperEmit(ctx, b, cam, t);
   const sh = b.shake > 0 ? Math.round(Math.sin(t * 60) * 1.5) : 0;
   const x = Math.round(b.x - cam.x) + sh, y = Math.round(b.y - cam.y);
   const tell = b.state === 'tell';
@@ -176,6 +213,11 @@ export function drawBossEmit(ctx, b, cam, t) {
 
 export function bossLights(b) {
   if (!b || !b.alive) return [];
+  if (b.kind === 'keeper') {
+    const tell = b.state === 'tell', out = [{ x: b.x, y: b.y, rgb: tell ? [0.9, 0.7, 1] : [0.45, 0.25, 0.7], r: tell ? 36 : 22, noMap: true }];
+    for (const h of b.hands) out.push({ x: b.x + Math.cos(h.a) * h.len * 0.9, y: b.y + Math.sin(h.a) * h.len * 0.9, rgb: [0.5, 0.35, 0.15], r: 14, noMap: true, noGlow: true });
+    return out;
+  }
   if (b.kind === 'raven') return [{ x: b.x + b.face * 9, y: b.y - 5, rgb: b.state === 'tell' ? [0.4, 0.9, 1] : [0.2, 0.5, 0.6], r: b.state === 'tell' ? 26 : 14, noMap: true }];
   const tell = b.state === 'tell';
   return [{ x: b.x, y: b.y + 2, rgb: tell ? [0.9, 0.4, 0.8] : [0.5, 0.15, 0.45], r: tell ? 22 : 14, noMap: true }];
@@ -235,6 +277,73 @@ function drawRavenEmit(ctx, b, cam, t) {
   if (b.state === 'dive') { // streaks behind a diving raven
     const d = Math.hypot(b.vx, b.vy) || 1;
     for (let k = 0; k < 5; k++) { ctx.fillStyle = `rgba(200,120,255,${0.5 - k * 0.09})`; ctx.fillRect(Math.round(x - b.vx / d * (14 + k * 5)), Math.round(y - b.vy / d * (14 + k * 5)) + (k % 2 ? 4 : -4), 3, 1); }
+  }
+  drawBurn(ctx, b, x, y, t);
+}
+
+// ---- Хранитель часов ----
+// the hands: blackened iron with a brass edge, an openwork spade at the tip, a counterweight behind
+function keeperHand(ctx, x, y, h, C, flash) {
+  const ux = Math.cos(h.a), uy = Math.sin(h.a), nx = -uy, ny = ux;
+  const P = (s, o, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x + ux * s + nx * o), Math.round(y + uy * s + ny * o), 1, 1); };
+  const hw = (h.w - 1) / 2;
+  for (let s = -16; s <= h.len - 8; s += 0.7) {
+    const w = s < 0 ? hw + 1 : hw;
+    for (let o = -w; o <= w; o += 0.7) P(s, o, flash ? '#fff' : Math.abs(o) > w - 0.8 ? (o < 0 ? C.edge : C.dark) : C.iron);
+  }
+  // the spade tip: a diamond with a hole
+  for (let s = 0; s <= 12; s += 0.6) {
+    const w = s < 6 ? s * 0.9 : (12 - s) * 0.9;
+    for (let o = -w; o <= w; o += 0.6) {
+      const hole = Math.abs(o) < w - 2 && s > 3 && s < 9;
+      if (!hole) P(h.len - 8 + s, o, flash ? '#fff' : Math.abs(o) > w - 1 ? C.edge : C.iron);
+    }
+  }
+  // counterweight: a ring behind the hub
+  for (let a = 0; a < 6.283; a += 0.3) P(-18 + Math.cos(a) * 3, Math.sin(a) * 3, flash ? '#fff' : C.edge);
+}
+function drawKeeperBase(ctx, b, cam, t) {
+  const sh = b.shake > 0 ? Math.round(Math.sin(t * 60) * 1.2) : 0;
+  const x = Math.round(b.x - cam.x) + sh, y = Math.round(b.y - cam.y), f = b.flash > 0;
+  const C = { iron: b.phase === 3 ? 'rgb(150,70,90)' : 'rgb(176,126,46)', dark: 'rgb(40,20,30)', edge: 'rgb(255,226,140)' };
+  keeperHand(ctx, x, y, b.hands[1], C, f);
+  keeperHand(ctx, x, y, b.hands[0], C, f);
+  // the hub: a brass boss with twelve rivets, a socket for the eye
+  const R = b.r;
+  for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) {
+    const r = Math.hypot(i, j); if (r > R + 0.4) continue;
+    const lit = -(i + j) / (R * 1.4);
+    let c = r > R - 1.5 ? [90, 56, 22] : r > R - 3 ? (lit > 0 ? [246, 214, 120] : [176, 126, 46]) : lit > 0.3 ? [204, 156, 62] : lit > -0.2 ? [150, 104, 38] : [104, 66, 26];
+    if (r < 7) c = r > 6 ? [60, 36, 16] : [18, 10, 28];
+    if (b.phase === 3 && Math.abs(i - j * 0.4 - 3) < 0.6 && r > 7) c = [30, 16, 40]; // a crack
+    ctx.fillStyle = f ? '#fff' : `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(x + i, y + j, 1, 1);
+  }
+  for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283; ctx.fillStyle = f ? '#fff' : 'rgb(255,236,170)'; ctx.fillRect(Math.round(x + Math.cos(a) * (R - 2)), Math.round(y + Math.sin(a) * (R - 2)), 1, 1); }
+}
+function drawKeeperEmit(ctx, b, cam, t) {
+  const sh = b.shake > 0 ? Math.round(Math.sin(t * 60) * 1.2) : 0;
+  const x = Math.round(b.x - cam.x) + sh, y = Math.round(b.y - cam.y), tell = b.state === 'tell';
+  // the eye in the hub: a violet iris, the pupil following the flame
+  const iris = b.phase === 3 ? [255, 90, 150] : [190, 110, 255];
+  for (let j = -5; j <= 5; j++) for (let i = -5; i <= 5; i++) { const r = Math.hypot(i, j); if (r > 5.3) continue; ctx.fillStyle = `rgba(${iris[0]},${iris[1]},${iris[2]},${r > 4 ? 0.5 : 0.95})`; ctx.fillRect(x + i, y + j, 1, 1); }
+  const p = b.look || { x: 0, y: 0 };
+  ctx.fillStyle = tell ? 'rgb(255,255,240)' : 'rgb(20,8,30)'; ctx.fillRect(x - 1 + p.x, y - 1 + p.y, 3, 3);
+  ctx.fillStyle = 'rgba(255,240,255,0.9)'; ctx.fillRect(x - 3, y - 3, 1, 1);
+  if (tell && b.next === 'tick' && b.aim != null) { // the ghost line: where the long hand will strike
+    const ux = Math.cos(b.aim), uy = Math.sin(b.aim), k = 1 - b.timer / 0.85;
+    for (let s = 14; s < b.hands[0].len; s += 3) { ctx.fillStyle = `rgba(255,230,160,${0.25 + k * 0.6})`; ctx.fillRect(Math.round(x + ux * s), Math.round(y + uy * s), 2, 2); }
+  }
+  // the hands' polished edges always catch the light, so they read against the dark dial
+  for (const h of b.hands) for (let s = 12; s < h.len; s += 2) { ctx.fillStyle = 'rgba(255,230,160,0.45)'; ctx.fillRect(Math.round(x + Math.cos(h.a) * s - Math.sin(h.a) * (h.w / 2)), Math.round(y + Math.sin(h.a) * s + Math.cos(h.a) * (h.w / 2)), 1, 1); }
+  if (tell && b.next === 'tick') { const h = b.hands[0]; for (let s = 10; s < h.len; s += 2) { ctx.fillStyle = 'rgba(255,220,140,0.55)'; ctx.fillRect(Math.round(x + Math.cos(h.a) * s), Math.round(y + Math.sin(h.a) * s), 1, 1); } }
+  if (tell && b.next === 'chime') for (let k = 0; k < 3; k++) { // rings of sound
+    const rr = 16 + ((t * 60 + k * 14) % 42);
+    for (let a = 0; a < 6.283; a += 0.12) { ctx.fillStyle = `rgba(255,220,150,${0.6 - rr / 90})`; ctx.fillRect(Math.round(x + Math.cos(a) * rr), Math.round(y + Math.sin(a) * rr), 1, 1); }
+  }
+  if ((tell && b.next === 'reverse') || b.rev > 0) for (let k = 0; k < 12; k++) { // the numerals flare
+    const a = k / 12 * 6.283 - Math.PI / 2, r = 134;
+    const on = b.rev > 0 ? (Math.floor(t * 12) + k) % 12 < 4 : Math.sin(t * 30 + k) > 0;
+    if (on) { ctx.fillStyle = 'rgba(200,160,255,0.85)'; ctx.fillRect(Math.round(x + Math.cos(a) * r) - 1, Math.round(y + Math.sin(a) * r) - 2, 3, 5); }
   }
   drawBurn(ctx, b, x, y, t);
 }

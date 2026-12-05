@@ -10,6 +10,7 @@ const STATS = {
   crawler: { hp: 4, r: 4, sparks: 3 },
   spitter: { hp: 5, r: 5, sparks: 4 },
   moth: { hp: 1, r: 3, sparks: 1 },
+  cog: { hp: 4, r: 5, sparks: 4 },
 };
 
 export function makeEnemy(kind, x, y) {
@@ -64,6 +65,29 @@ export function updateEnemy(e, dt, ctx) {
     e.x = ax + (bx - ax) * e.prog; e.y = ay + (by - ay) * e.prog;
     // hug the surface visually
     e.x += e.n[0] * 2; e.y -= e.n[1] * 2;
+    contact(e, player);
+  } else if (e.kind === 'cog') {
+    // a clockwork tick: patrols back and forth on its beat, and when the flame comes near it
+    // winds up (a visible tell) and lunges straight at it, then coasts to a stop
+    e.cd -= dt;
+    const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    if (e.lunge > 0) {
+      e.lunge -= dt;
+    } else if (e.wind > 0) {
+      e.wind -= dt; e.vx *= Math.pow(0.02, dt); e.vy *= Math.pow(0.02, dt);
+      if (e.wind <= 0) { e.vx = dx / d * 190; e.vy = dy / d * 190; e.lunge = 0.45; e.cd = 2.2; }
+    } else if (d < 70 && e.cd <= 0 && !player.dead && lineOfSight(world, e.x, e.y, player.x, player.y)) {
+      e.wind = 0.55;
+    } else {
+      const beat = Math.floor(e.t * 1.25) % 2 ? 1 : -1; // tick, tock
+      const tx = e.hx + beat * 22 - e.x, ty = e.hy + Math.sin(e.t * 2.5) * 4 - e.y;
+      e.vx += (tx * 2 - e.vx) * Math.min(1, dt * 4); e.vy += (ty * 2 - e.vy) * Math.min(1, dt * 4);
+    }
+    e.vx += e.kx; e.vy += e.ky; e.kx = e.ky = 0;
+    if (e.lunge <= 0) { e.vx *= Math.pow(0.3, dt); e.vy *= Math.pow(0.3, dt); }
+    const nx = e.x + e.vx * dt, ny = e.y + e.vy * dt;
+    if (!solidAt(world, nx, e.y)) e.x = nx; else { e.vx *= -0.4; e.lunge = 0; }
+    if (!solidAt(world, e.x, ny)) e.y = ny; else { e.vy *= -0.4; e.lunge = 0; }
     contact(e, player);
   } else if (e.kind === 'spitter') {
     e.cd -= dt;

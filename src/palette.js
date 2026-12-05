@@ -31,6 +31,9 @@ export const RAMPS = {
   web:     ramp('#3a3450', '#5c5678', '#8a84a8', '#b8b2d4', '#e8e4f8'),
   wAttic:  ramp('#100a10', '#1b1118', '#281a20', '#352329', '#432d31'),
   plasterC: ramp('#2a2150', '#3b3170', '#52478f', '#6c62aa', '#8a82c2', '#aea8da'), // lavender
+  brass:   ramp('#1e1008', '#3a2210', '#5e3a16', '#8a5a1e', '#b8822c', '#e0b048', '#fff0a0'),
+  ghost:   ramp('#2a3a6a', '#3e5a90', '#5a86b8', '#82b8dc', '#b4e4f4', '#e8fcff'),
+  wGear:   ramp('#150e18', '#231620', '#32212b', '#432d36', '#563b42'),
 };
 
 export const LANTERN_RGB = {

@@ -13,7 +13,7 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => v 
 export function drawVignette(kind, t) {
   if (!C) { C = mk(VW, VH); G = C.getContext('2d'); }
   const g = G, px = (x, y, c, w = 1, h = 1) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h); };
-  const dark = kind === 'dark' || kind === 'fog';
+  const dark = kind === 'dark' || kind === 'fog' || kind === 'spark';
   // sky in dithered bands
   const top = dark ? [10, 6, 24] : [16, 10, 46], bot = dark ? [40, 18, 60] : [110, 40, 110];
   for (let y = 0; y < VH; y++) for (let x = 0; x < VW; x += 1) {
@@ -33,7 +33,7 @@ export function drawVignette(kind, t) {
   g.fillStyle = 'rgb(54,34,90)';
   for (let x = 0; x < VW; x++) { const h = 20 + Math.sin(x / 13) * 3 + Math.max(0, 14 - Math.abs(x - 98) * 0.35); if (x < 98) g.fillRect(x, VH - h, 1, 1); }
   // the Lighthouse
-  const lx = 98, base = VH - 34, lit = kind === 'stars' || kind === 'beam' || kind === 'star' || kind === 'spark';
+  const lx = 98, base = VH - 34, lit = kind === 'stars' || kind === 'beam' || kind === 'star' || kind === 'clock';
   for (let j = 0; j < 20; j++) { const hw = 4 - j * 0.05; for (let x = Math.floor(lx - hw); x <= Math.ceil(lx + hw); x++) px(x, base - j, x < lx - 1 ? 'rgb(220,212,240)' : x > lx + 1 ? 'rgb(110,96,160)' : 'rgb(170,160,210)'); }
   px(lx - 6, base - 20, 'rgb(60,48,90)', 13, 1); for (let x = lx - 6; x <= lx + 6; x += 2) px(x, base - 23, 'rgb(70,56,100)', 1, 3); px(lx - 6, base - 23, 'rgb(100,90,140)', 13, 1);
   px(lx - 3, base - 30, 'rgb(52,40,82)', 7, 7);
@@ -73,6 +73,36 @@ export function drawVignette(kind, t) {
     g.fillStyle = `rgba(150,110,180,${0.08 + (y - VH + 30) / 30 * 0.18})`;
     const o = (t * 6 + y * 7) % 30;
     for (let x = -30 + o; x < VW; x += 30) g.fillRect(Math.round(x), y, 18, 2);
+  }
+  // the town's clock tower in the foreground, its hands stopped at a quarter to midnight
+  if (kind === 'clock') {
+    const cx = 34, ty = VH - 52;
+    g.fillStyle = 'rgb(30,16,40)'; g.fillRect(cx - 9, ty, 19, VH - ty); g.fillRect(cx - 11, ty + 4, 23, 2);
+    g.fillStyle = 'rgb(60,34,60)'; g.fillRect(cx - 9, ty, 2, VH - ty);
+    for (let k = 0; k < 6; k++) { g.fillStyle = 'rgb(40,90,80)'; g.fillRect(cx - 7 + k, ty - 1 - k * 2, 15 - k * 2, 2); }
+    for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) { const r = Math.hypot(i, j); if (r > 6.3) continue; px(cx + i, ty + 14 + j, r > 5.3 ? 'rgb(200,150,70)' : 'rgb(236,226,200)'); }
+    for (let k = 0; k < 5; k++) px(cx, ty + 14 - k, 'rgb(40,30,40)');
+    for (let k = 0; k < 4; k++) px(cx - k, ty + 14, 'rgb(40,30,40)');
+    ignat(cx + 20, VH - 4); // Ignat at the tower's foot, the old clockmaker beside him
+    px(cx + 13, VH - 10, 'rgb(20,10,34)', 2, 6); px(cx + 12, VH - 12, 'rgb(20,10,34)', 4, 2); px(cx + 13, VH - 13, 'rgb(200,200,190)', 2, 1);
+  }
+  // the dead lens with one spark still alive in it, now and then a spark falling toward the town
+  if (kind === 'spark') {
+    const f = 0.5 + 0.5 * Math.sin(t * 3);
+    g.save(); g.globalCompositeOperation = 'lighter';
+    g.fillStyle = `rgba(255,200,120,${0.25 + f * 0.3})`; g.fillRect(lx - 4, base - 31, 9, 9);
+    g.restore();
+    px(lx - 1, base - 28, 'rgb(255,250,220)', 3, 3);
+    const p = (t * 0.35) % 1;
+    if (p < 0.7) { const q = p / 0.7, sx = lx - q * 70, sy = base - 27 - Math.sin(q * Math.PI) * 18 + q * 40; for (let i = 0; i < 8; i++) px(sx + i * 2, sy - i * (0.4 - q), `rgba(255,220,150,${(1 - i / 8) * 0.9})`); }
+  }
+  // the trail: a tiny warm lantern light climbing past the Lighthouse and over the ridge
+  if (kind === 'trail') {
+    const path = (u) => [lx - 60 + u * 100, VH - 8 - u * 46 + Math.sin(u * 9) * 3];
+    for (let u = 0; u < 1; u += 0.04) { const [x, y] = path(u); px(x, y, `rgba(160,210,255,${0.25 + 0.2 * Math.sin(t * 2 + u * 20)})`); }
+    const u = 0.15 + ((t * 0.06) % 0.85), [vx, vy] = path(u), f = 0.7 + 0.3 * Math.sin(t * 8);
+    g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = `rgba(255,200,110,${0.3 * f})`; g.fillRect(Math.round(vx) - 3, Math.round(vy) - 3, 7, 7); g.restore();
+    px(vx, vy, `rgba(255,230,160,${f})`, 2, 2);
   }
   if (kind === 'dark') {
     g.fillStyle = 'rgba(10,4,22,0.7)';

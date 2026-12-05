@@ -86,3 +86,46 @@ export function drawSleeperGlow(ctx, x, y, t) {
     ctx.fillRect(zx, zy, 3, 1); ctx.fillRect(zx + 1, zy + 1, 1, 1); ctx.fillRect(zx, zy + 2, 3, 1);
   }
 }
+
+// A pendulum: an iron rod from the pivot, a heavy brass bob engraved with a sun (lit pass);
+// the bob's polished rim catching the light (emissive)
+export function drawPendulum(ctx, px, py, bx, by, base, t) {
+  if (base) {
+    const n = Math.max(Math.abs(bx - px), Math.abs(by - py)) | 0;
+    for (let i = 0; i <= n; i++) {
+      const x = Math.round(px + (bx - px) * i / n), y = Math.round(py + (by - py) * i / n);
+      ctx.fillStyle = 'rgb(70,44,20)'; ctx.fillRect(x, y, 2, 1);
+      ctx.fillStyle = 'rgb(200,150,70)'; ctx.fillRect(x, y, 1, 1);
+    }
+    const R = 7, cx = Math.round(bx), cy = Math.round(by);
+    for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) {
+      const r = Math.hypot(i, j); if (r > R + 0.4) continue;
+      const lit = -(i + j) / (R * 1.4);
+      let c = r > R - 1.2 ? [70, 44, 18] : lit > 0.4 ? [246, 214, 120] : lit > 0 ? [204, 156, 62] : lit > -0.4 ? [150, 104, 38] : [100, 64, 26];
+      if (r < 3.2 && r > 2.2) c = [90, 58, 24];
+      if (r <= 2.2) c = [230, 190, 90];
+      if (r > 3.6 && r < R - 1.5 && Math.abs(((Math.atan2(j, i) / (Math.PI / 4)) % 1 + 1) % 1 - 0.5) < 0.12) c = [110, 72, 28]; // sun rays
+      ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(cx + i, cy + j, 1, 1);
+    }
+  } else {
+    const cx = Math.round(bx), cy = Math.round(by), g = 0.5 + 0.5 * Math.sin(t * 3 + px);
+    ctx.fillStyle = `rgba(255,240,180,${0.5 + g * 0.4})`; ctx.fillRect(cx - 4, cy - 5, 3, 1); ctx.fillRect(cx - 5, cy - 4, 1, 3); ctx.fillRect(cx - 1, cy - 1, 2, 2);
+    ctx.fillStyle = 'rgba(255,200,110,0.18)'; ctx.fillRect(cx - 6, cy - 6, 13, 13);
+  }
+}
+
+// An echo of Vera: a translucent little girl in a hooded cloak, her lantern held out, flickering in
+// and out like a memory (emissive, drawn over everything)
+export function drawVeraEcho(ctx, x, y, t) {
+  const fl = 0.55 + 0.25 * Math.sin(t * 2.2) + (Math.sin(t * 17) > 0.9 ? -0.3 : 0);
+  const bob = Math.round(Math.sin(t * 1.6) * 1.5);
+  const rows = ['..hhh...', '.hHHHh..', '.hFfFh..', '.hfefh..', '..hfh...', '.cCCCc..', 'cCCCCCcl', 'cCcCCCcL', '.cCCCc.l', '.cCCCc..', 'cCCCCCc.', '.ss.ss..'];
+  const K = { h: [120, 180, 230], H: [170, 220, 250], F: [220, 240, 255], f: [200, 230, 250], e: [60, 90, 150], c: [110, 160, 220], C: [150, 200, 240], s: [120, 170, 220], l: [255, 220, 150], L: [255, 250, 220] };
+  rows.forEach((r, j) => [...r].forEach((ch, i) => {
+    const k = K[ch]; if (!k) return;
+    const a = (ch === 'l' || ch === 'L' ? 0.95 : fl) * (j > 9 ? 0.6 : 1);
+    ctx.fillStyle = `rgba(${k[0]},${k[1]},${k[2]},${a})`; ctx.fillRect(Math.round(x) - 4 + i, Math.round(y) - 12 + j + bob, 1, 1);
+  }));
+  // motes rising from her
+  for (let k = 0; k < 4; k++) { const p = (t * 0.5 + k / 4) % 1; ctx.fillStyle = `rgba(190,230,255,${(1 - p) * 0.7})`; ctx.fillRect(Math.round(x - 3 + ((k * 5) % 7) + Math.sin(t * 2 + k) * 1.5), Math.round(y - 4 - p * 18), 1, 1); }
+}

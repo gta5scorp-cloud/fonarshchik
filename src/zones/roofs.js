@@ -151,12 +151,14 @@ export function fillRoofs(w, r, rng) {
     placed++;
   }
 
-  // 9. the sealed clock-tower door (next district) in the right wall
+  // 9. the clock-tower door (next district) in the right wall: a brick plinth under it and the
+  //    tunnel at its height (the door itself is drawn over the sealed tunnel, see sealDoorSprite)
   if (r.content && r.content.sign === 'clocktower') {
     const dy = r.y0 + 8;
-    for (let y = dy; y < dy + 9; y++) for (let xx = r.X1 - 10; xx <= r.X1 - 2; xx++) { set(xx, y, TILE.AIR); setW(xx, y, WALL.BRICK); }
-    for (let xx = r.X1 - 16; xx <= r.X1 - 2; xx++) for (let y = r.Y0; y < dy; y++) { set(xx, y, TILE.BRICK); setW(xx, y, WALL.BRICK); }
-    decor('sealdoor', r.X1 - 9, dy, { h: 8, clock: true });
-    decor('sign', r.X1 - 12, dy + 1, { side: 1, text: 'clocktower' });
+    for (let y = dy; y < dy + 9; y++) for (let xx = r.X1 - 12; xx <= r.X1; xx++) { set(xx, y, TILE.AIR); setW(xx, y, WALL.BRICK); }
+    for (let xx = r.X1 - 16; xx <= r.X1; xx++) for (let y = r.Y0; y < dy; y++) { set(xx, y, TILE.BRICK); setW(xx, y, WALL.BRICK); }
+    for (let xx = r.X1 - 16; xx <= r.X1; xx++) set(xx, dy - 1, TILE.COPPER);
+    r.doorY = dy;
+    decor('sign', r.X1 - 14, dy + 1, { side: 1, text: 'clocktower' });
   }
 }

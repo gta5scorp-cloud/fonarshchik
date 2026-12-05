@@ -122,6 +122,7 @@ export function drawDecor(ctx, world, cam, view, t, pass, wind = 0) {
       case 'laundry': if (pass === 'base') drawLaundry(ctx, d, P, t, wind); break;
       case 'vane': if (pass === 'base') drawVane(ctx, px, py, d, t, wind); break;
       case 'pigeon': if (pass === 'base') drawPigeon(ctx, px, py, d, t); break;
+      case 'gear': if (pass === 'wall') drawGear(ctx, px + 4, py + 4, d, t); break;
     }
   }
   for (const l of world.lanterns) {
@@ -261,6 +262,38 @@ function drawLaundry(ctx, d, P, t, wind) {
     ctx.fillStyle = 'rgb(120,84,50)'; ctx.fillRect(x0 + i + 1, yy - 1, 1, 2); ctx.fillRect(x0 + i + w - 2, yy - 1, 1, 2);
     i += w + 4 + Math.floor(hash2(33, k, d.x) * 6);
   }
+}
+
+// a turning gear on the clock tower's wall: pre-rendered frames over one tooth step, cached per size
+const GEAR_FRAMES = 6;
+function gearFrame(R, teeth, f) {
+  return cached(`gear:${R}:${teeth}:${f}`, 2 * R + 3, 2 * R + 3, (g) => {
+    const c = R + 1, step = Math.PI * 2 / teeth, rot = f / GEAR_FRAMES * step;
+    const hole = R > 9 ? R * 0.62 : 0;
+    const C = [[40, 24, 14], [92, 58, 22], [150, 104, 38], [204, 156, 62], [246, 214, 120]];
+    for (let j = -R - 1; j <= R + 1; j++) for (let i = -R - 1; i <= R + 1; i++) {
+      const r = Math.hypot(i, j), a = Math.atan2(j, i) - rot;
+      let ph = ((a / step) % 1 + 1) % 1;
+      const tooth = ph > 0.2 && ph < 0.7;
+      if (r > R + 0.5 || (r > R - 2.5 && !tooth)) continue;
+      let k = 2;
+      const inner = hole && r < hole && r > 3.2; // a recessed web inside the rim (rotation-symmetric)
+      if (r <= 3.2) k = r < 1.5 ? 0 : 4;
+      else if (Math.abs(r - (hole || R - 3)) < 1) k = 1;
+      // lit from the top-left
+      const lit = -(i + j) / (R * 1.4);
+      if (k === 2) k = lit > 0.35 ? 4 : lit > -0.15 ? 3 : lit > -0.55 ? 2 : 1;
+      if (inner && k > 1) k = Math.abs(r - hole * 0.55) < 0.8 ? 3 : k - 1;
+      if (r > R - 3 && tooth && lit > 0.2) k = 4;
+      g.fillStyle = css(C[k]); g.fillRect(c + i, c + j, 1, 1);
+    }
+  });
+}
+function drawGear(ctx, x, y, d, t) {
+  const R = d.r, step = Math.PI * 2 / d.teeth;
+  // rotation as a whole number of tooth steps plus a frame within one step
+  const a = t * d.sp, s = a / step, f = ((Math.floor((s % 1 + 1) % 1 * GEAR_FRAMES)) + GEAR_FRAMES) % GEAR_FRAMES;
+  ctx.drawImage(gearFrame(R, d.teeth, f), Math.round(x - R - 1), Math.round(y - R - 1));
 }
 
 // weathervane: a brass arrow with a crescent, swinging with the wind

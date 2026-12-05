@@ -139,6 +139,32 @@ MAT[TILE.WEB] = {
   }
 };
 
+// riveted brass girders: a bright top edge, plate seams, two rows of rivets
+MAT[TILE.BRASS] = {
+  r: 'brass', f: (S, x, y) => {
+    const iy = ((y % 8) + 8) % 8, ix = ((x % 12) + 12) % 12;
+    if (iy === 7) return 0.5;
+    if (iy === 0) return 5.2;
+    let v = 3.7 - iy * 0.3 + (fbm(S + 90, x / 6, y / 3, 2) - 0.5) * 1.2;
+    if (ix === 0) v -= 1.6;
+    if ((ix === 3 || ix === 9) && (iy === 2 || iy === 5)) v = 6;
+    if ((ix === 4 || ix === 10) && (iy === 3 || iy === 6)) v -= 1;
+    if (hash2(S + 91, x, y) > 0.975) v -= 1.2;
+    return v;
+  }
+};
+// ghost wall: the faint outline of a wall that is not quite there — mortar lines and a sparse
+// shimmer, mostly see-through
+MAT[TILE.GHOST] = {
+  r: 'ghost', holes: true, f: (S, x, y) => {
+    const row = Math.floor(y / 4), off = (row & 1) * 4, ir = ((y % 4) + 4) % 4, ic = ((x + off) % 8 + 8) % 8;
+    const n = fbm(S + 92, x / 5, y / 5, 2);
+    if (ir === 3 || ic === 7) return n > 0.33 ? 3.2 + n * 2 : -1;
+    if (((x * 3 + y * 5) % 7 + 7) % 7 === 0) return 1 + n;
+    return hash2(S + 93, x, y) > 0.9 ? 2 : -1;
+  }
+};
+
 const WMAT = {
   [WALL.STONE]: {
     r: 'wStone', f: (S, x, y) => {
@@ -167,6 +193,17 @@ WMAT[WALL.CRYPT] = {
     const cell = hash2(S + 60, Math.floor((x + off) / 16), row);
     if (cell > 0.78 && ir >= 3 && ir <= 7 && ic >= 4 && ic <= 11) return ir === 3 ? 0.3 : 0; // niche
     return 2 + (cell - 0.5) * 1.2 + (ir === 0 ? 0.7 : 0) + (noise2(S + 61, x / 2, y / 2) - 0.5) * 0.8;
+  }
+};
+// the clock tower's panelled walls: dark wooden panels under a brass rail
+WMAT[WALL.GEAR] = {
+  r: 'wGear', f: (S, x, y) => {
+    const ix = ((x % 12) + 12) % 12, iy = ((y % 18) + 18) % 18;
+    if (iy === 0) return 4.4; if (iy === 1) return 0.1;
+    if (ix === 0) return 0.3; if (ix === 1) return 3.2;
+    let v = 1.9 + (fbm(S + 94, x * 1.4, y / 10, 2) - 0.5) * 1.6;
+    if (ix === 2 || iy === 2) v -= 0.7; if (ix === 11 || iy === 17) v += 0.7;
+    return v;
   }
 };
 const plaster = (S, x, y) => {
@@ -295,7 +332,7 @@ export function renderChunk(world, cx, cy, createCanvas) {
   // decor overlapping this chunk is drawn translated; the canvas clips it, so props spanning
   // a chunk border come out seamless
   const toPx = (x, y) => [(x - X0) * TS, (base + CELL_H - 1 - y) * TS];
-  const mine = world.decor.filter(d => d.x >= X0 - 24 && d.x <= X0 + CELL_W + 4 && d.y >= base - 12 && d.y <= base + CELL_H + 12);
+  const mine = world.decor.filter(d => { const sp = d.span || 0; return d.x >= X0 - 24 - sp && d.x <= X0 + CELL_W + 4 + sp && d.y >= base - 12 - sp && d.y <= base + CELL_H + 12 + sp; });
   for (const d of mine) if (d.kind === 'frame') drawFrame(wctx, d, toPx);
   for (const d of mine) {
     const [px, py] = toPx(d.x, d.y);
@@ -311,6 +348,10 @@ export function renderChunk(world, cx, cy, createCanvas) {
     else if (d.kind === 'well') drawWell(fctx, px, py, d);
     else if (d.kind === 'sealdoor') drawSealDoor(wctx, px, py, d);
     else if (d.kind === 'vane') drawVanePole(fctx, px, py, d);
+    else if (d.kind === 'rosewin') drawRoseWindow(wctx, px + 4, py + 4, d);
+    else if (d.kind === 'truss') drawTruss(fctx, px, py, d);
+    else if (d.kind === 'pivot') drawPivot(fctx, px, py);
+    else if (d.kind === 'dial') wctx.drawImage(dialCanvas(), px + 4 - DIAL_R - 6, py + 4 - DIAL_R - 6);
   }
 
   // soft drop shadow of front tiles onto the walls (depth)
@@ -561,3 +602,94 @@ function drawVanePole(ctx, x, y, d) {
   px(ctx, x + 2, y + 5, B[1], 4, 2); px(ctx, x + 1, y - 2, B[2], 6, 1);
   px(ctx, x + 3, y - d.h * TS + 6, B[2], 2, 2);
 }
+
+// ---------- the clock tower ----------
+const BR = [[58, 34, 16], [138, 90, 30], [200, 150, 60], [255, 230, 140]];
+// a round window: brass ring, iron mullions in a star across the opening
+function drawRoseWindow(ctx, cx, cy, d) {
+  const R = d.r * TS + 4;
+  for (let j = -R - 3; j <= R + 3; j++) for (let i = -R - 3; i <= R + 3; i++) {
+    const r = Math.hypot(i, j);
+    if (r > R + 2.5 || r < R - 3) continue;
+    const c = r > R + 1.5 ? BR[0] : r > R ? (i + j < 0 ? BR[3] : BR[1]) : r > R - 1.5 ? BR[2] : BR[0];
+    px(ctx, cx + i, cy + j, c);
+  }
+  for (let k = 0; k < 8; k++) {
+    const a = k / 8 * Math.PI * 2;
+    for (let s = 3; s < R - 1; s++) px(ctx, Math.round(cx + Math.cos(a) * s), Math.round(cy + Math.sin(a) * s), [30, 22, 40]);
+  }
+  for (let a = 0; a < 6.283; a += 0.06) px(ctx, Math.round(cx + Math.cos(a) * R * 0.55), Math.round(cy + Math.sin(a) * R * 0.55), [30, 22, 40]);
+  for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) if (i * i + j * j <= 5) px(ctx, cx + i, cy + j, i + j < 0 ? BR[3] : BR[1]);
+}
+// a diagonal brass brace under a girder, riveted where it meets the wall
+function drawTruss(ctx, x, y, d) {
+  const f = d.side ? -1 : 1, x0 = d.side ? x + 8 : x;
+  for (let k = 0; k < 26; k++) {
+    const bx = x0 + f * Math.round(k * 0.9), by = y + 8 + 22 - k;
+    px(ctx, bx, by, BR[1], 2, 1); px(ctx, bx + (f > 0 ? 0 : 1), by, k % 6 === 2 ? BR[3] : BR[2]);
+  }
+  px(ctx, x0 - 1, y + 29, BR[0], 4, 3); px(ctx, x0, y + 30, BR[3]);
+}
+function drawPivot(ctx, x, y) {
+  px(ctx, x, y, BR[0], 8, 4); px(ctx, x + 1, y, BR[2], 6, 1); px(ctx, x + 1, y + 1, BR[1], 6, 2);
+  px(ctx, x + 2, y + 4, BR[0], 4, 3); px(ctx, x + 3, y + 5, BR[3], 2, 1);
+}
+// the back of the great clock face, seen from inside: a pale glass disc with numerals and a brass rim
+export const DIAL_R = 150;
+let dialC = null;
+function dialCanvas() {
+  if (dialC) return dialC;
+  const R = DIAL_R, N = 2 * R + 13;
+  dialC = (typeof document !== 'undefined') ? Object.assign(document.createElement('canvas'), { width: N, height: N }) : new OffscreenCanvas(N, N);
+  const g = dialC.getContext('2d'), img = g.createImageData(N, N), dd = img.data, c0 = R + 6;
+  const put = (x, y, c, a = 255) => { const i = (y * N + x) * 4; dd[i] = c[0]; dd[i + 1] = c[1]; dd[i + 2] = c[2]; dd[i + 3] = a; };
+  const GL = [[40, 34, 70], [58, 50, 96], [78, 70, 124], [104, 96, 150], [140, 132, 180]];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = x - c0, dy = y - c0, r = Math.hypot(dx, dy);
+    if (r > R + 6) continue;
+    if (r > R) { put(x, y, r > R + 4.5 ? BR[0] : (dx + dy < 0 ? BR[3] : BR[1])); continue; }
+    if (r > R - 3) { put(x, y, BR[2]); continue; }
+    // frosted glass, brighter toward the top-left, in dithered steps
+    let v = 2.2 - (dx + dy) / R * 0.9 + (fbm(77, x / 14, y / 14, 3) - 0.5) * 1.4 - r / R * 0.6;
+    if (Math.abs(r - R * 0.78) < 1) v = 0.4;
+    if (Math.abs(r - R * 0.62) < 0.6) v -= 1.2;
+    put(x, y, GL[Math.max(0, Math.min(4, Math.floor(v + 0.25 + bayer(x, y) * 0.5)))]);
+  }
+  // twelve hour marks (numerals as stout bars, seen in mirror from the back) and minute ticks
+  for (let k = 0; k < 60; k++) {
+    const a = k / 60 * Math.PI * 2, hour = k % 5 === 0;
+    for (let s = hour ? R * 0.8 : R * 0.86; s < R - 4; s++) for (let w = hour ? -2 : 0; w <= (hour ? 2 : 0); w++) {
+      const x = Math.round(c0 + Math.cos(a) * s - Math.sin(a) * w * 0.8), y = Math.round(c0 + Math.sin(a) * s + Math.cos(a) * w * 0.8);
+      put(x, y, hour ? (w < 0 ? [240, 226, 190] : [190, 170, 130]) : [150, 140, 180]);
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return dialC;
+}
+
+// the sealed clock-tower door as a sprite (drawn over the tunnel it blocks), and the same door
+// standing open once the pink flame melted the seal
+const doorC = {};
+export function sealDoorSprite(open) {
+  const k = open ? 1 : 0;
+  if (doorC[k]) return doorC[k];
+  const h = 7, W = 6 * TS + 8, H = h * TS + 18;
+  const c = Object.assign(document.createElement('canvas'), { width: W, height: H }), g = c.getContext('2d');
+  const x = 4, y = H - TS - 1;
+  drawSealDoor(g, x, y, { h, clock: true });
+  if (open) { // the leaves swing in: a dark hall beyond, brass-banded leaves at the jambs
+    const w = 6 * TS, top = y - h * TS + TS;
+    for (let j = 0; j < h * TS; j++) for (let i = 5; i < w - 5; i++) {
+      if (j < w / 2 && Math.hypot(i - w / 2, j - w / 2) > w / 2) continue;
+      px(g, x + i, top + j, [12 + (j > h * TS - 8 ? 8 : 0), 8, 20]);
+    }
+    for (const lx of [x + 1, x + w - 5]) for (let j = 6; j < h * TS; j++) px(g, lx, top + j, j % 16 === 8 ? BR[2] : RAMPS.wood[2], 4, 1);
+  } else { // the wax seal with the Lighthouse stamped on it
+    const sx = x + 3 * TS, sy = top0(y, h) + h * TS * 0.55;
+    for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) if (i * i + j * j <= 17) px(g, sx + i, sy + j, i * i + j * j > 11 ? [140, 30, 60] : [200, 50, 90]);
+    px(g, sx, sy - 2, [255, 170, 190], 1, 4); px(g, sx - 1, sy + 2, [255, 170, 190], 3, 1); px(g, sx - 1, sy - 3, [255, 230, 200], 3, 1);
+  }
+  doorC[k] = c;
+  return c;
+}
+const top0 = (y, h) => y - h * TS + TS;

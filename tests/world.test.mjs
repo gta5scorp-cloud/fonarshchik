@@ -7,14 +7,15 @@ const world = new World(1);
 
 // flood fill over passable tiles from the start point. dash: planks break and walls of wind
 // can be crossed; pink: thorns and webs burn
-function reach(w, dash, pink = dash) {
+function reach(w, dash, pink = dash, ghost = pink) {
+  const seal = new Set((w.gates.find(g => g.kind === 'seal') || { tiles: [] }).tiles.map(([x, y]) => x + ',' + y));
   const seen = new Uint8Array(w.W * w.H);
   const idx = (x, y) => (y - w.yMin) * w.W + x;
   const windWall = (x, y) => (w.windAt(x, y) || []).some(o => o.wall);
   const pass = (x, y) => {
     const t = w.get(x, y);
     if (!dash && windWall(x, y)) return false;
-    return !isSolid(t) || (dash && t === TILE.PLANK) || (pink && isBurnable(t));
+    return !isSolid(t) || (dash && t === TILE.PLANK) || (pink && isBurnable(t)) || (ghost && t === TILE.GHOST) || (pink && seal.has(x + ',' + y));
   };
   const s = w.start; const q = [[s.x, s.y]]; seen[idx(s.x, s.y)] = 1;
   while (q.length) {
@@ -100,11 +101,22 @@ test('Great lanterns: square (lit) in the hub, crypt and arena in the catacombs'
   assert.equal(world.roomAt(g.square.x, g.square.y).id, 'hub-street');
 });
 
-test('flame shards: seven in the world plus one in the shop make two extra flames; two embers', () => {
+test('flame shards: nine in the world plus one in the shop; four embers', () => {
   const shards = world.items.filter(i => i.kind === 'shard');
-  assert.equal(shards.length, 7);
-  assert.equal(new Set(shards.map(s => s.id)).size, 7);
-  assert.equal(world.items.filter(i => i.kind === 'ember').length, 2);
+  assert.equal(shards.length, 9);
+  assert.equal(new Set(shards.map(s => s.id)).size, 9);
+  assert.equal(world.items.filter(i => i.kind === 'ember').length, 4);
+});
+
+test('the clock tower: behind the seal; ghost walls hide its secrets and the chapel', () => {
+  const noGhost = reach(world, true, true, false);
+  assert.ok(roomReached(world, world.byId['clock-dial'], noGhost), 'the dial is on the main route');
+  for (const id of ['clock-echo', 'clock-vault', 'cat-chapel']) assert.ok(!roomReached(world, world.byId[id], noGhost), id + ' needs the ghost light');
+  const noSeal = reach(world, true, false, false);
+  assert.ok(!roomReached(world, world.byId['clock-hall'], noSeal), 'the seal holds without the pink flame');
+  assert.equal(world.gates.filter(g => g.kind === 'ghost').length, 3);
+  assert.ok(world.pendulums.length >= 4);
+  assert.equal(world.echoes.length, 4);
 });
 
 test('rooftops are open to the sky; the sky above the hub is empty but closed', () => {
