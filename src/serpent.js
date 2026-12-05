@@ -1,0 +1,142 @@
+// Кристальный змей: a long serpent of living crystal that swims through the air of its cavern.
+// Its body follows its head like a chain; touching any of it hurts, only the head can be hurt.
+// Every attack has a tell (the head stops and glows):
+//   lunge  - a line shows its aim, then it shoots forward at great speed;
+//   spikes - glowing marks appear on the ceiling above the flame, then crystals fall there;
+//   ring   - its whole body flares, then every segment throws a splinter outward;
+//   summon - (last phase) two prisms break off its tail.
+import { TILE } from './world.js';
+
+const TS = 8, TELL = 0.8, N = 15, GAP = 10;
+
+export class SerpentBoss {
+  constructor(arena) {
+    this.arena = arena; this.kind = 'serpent';
+    this.maxHp = 130; this.hp = 130; this.r = 10; this.sparks = 50;
+    this.alive = true; this.active = false; this.defeated = false;
+    this.cx = (arena.x0 + arena.x1 + 1) / 2 * TS; this.cy = -((arena.y0 + arena.y1 + 1) / 2) * TS;
+    this.t = 0; this.flash = 0; this.shake = 0; this.doors = [];
+    this.onDefeat = null; this.onEvent = null;
+    this.reset();
+  }
+
+  get phase() { return this.hp > 90 ? 1 : this.hp > 45 ? 2 : 3; }
+
+  reset() {
+    this.hp = this.maxHp; this.active = false; this._closed = false;
+    this.x = this.cx; this.y = this.cy; this.a = 0; this.speed = 60;
+    this.segs = Array.from({ length: N }, (_, k) => ({ x: this.cx - k * GAP, y: this.cy }));
+    this.state = 'wait'; this.timer = 2; this.next = null; this.cycle = 0; this.marks = []; this.aim = null;
+  }
+
+  onHit(dmg) {
+    if (!this.active && this.hp > 0) this.active = true;
+    this.hp = Math.max(0, this.hp - dmg); this.flash = 0.08;
+  }
+
+  _emit(type, name) { if (this.onEvent) this.onEvent(type, name); }
+
+  _inside(p, m = 0) {
+    const { x0, y0, x1, y1 } = this.arena;
+    return p.x >= x0 * TS + m && p.x <= (x1 + 1) * TS - m && p.y <= -y0 * TS - m && p.y >= -(y1 + 1) * TS + m;
+  }
+
+  // crystal bars grow across the doorways while the fight lasts
+  _setDoors(world, close, player = null) {
+    if (close) {
+      const { x0, y0, x1, y1 } = this.arena, ring = [];
+      for (let x = x0 - 1; x <= x1 + 1; x++) ring.push([x, y1 + 1], [x, y0 - 1]);
+      for (let y = y0; y <= y1; y++) ring.push([x0 - 1, y], [x1 + 1, y]);
+      const touches = (x, y) => player && player.x + 4 > x * TS && player.x - 4 < (x + 1) * TS && player.y + 4 > -(y + 1) * TS && player.y - 4 < -y * TS;
+      this.doors = ring.filter(([x, y]) => world.get(x, y) === TILE.AIR && !touches(x, y));
+      for (const [x, y] of this.doors) world.set(x, y, TILE.CRYSTAL);
+    } else {
+      for (const [x, y] of this.doors) if (world.get(x, y) === TILE.CRYSTAL) world.set(x, y, TILE.AIR);
+      this.doors = [];
+    }
+  }
+
+  _steer(tx, ty, sp, turn, dt) {
+    const want = Math.atan2(ty - this.y, tx - this.x);
+    let d = Math.atan2(Math.sin(want - this.a), Math.cos(want - this.a));
+    this.a += Math.max(-turn * dt, Math.min(turn * dt, d));
+    this.speed += (sp - this.speed) * Math.min(1, dt * 3);
+    this.x += Math.cos(this.a) * this.speed * dt; this.y += Math.sin(this.a) * this.speed * dt;
+  }
+
+  _clamp() {
+    const { x0, x1, y0, y1 } = this.arena, m = 20;
+    const L = x0 * TS + m, R = (x1 + 1) * TS - m, T = -(y1 + 1) * TS + m, B = -y0 * TS - m;
+    if (this.x < L || this.x > R) { this.a = Math.PI - this.a; this.x = Math.max(L, Math.min(R, this.x)); if (this.state === 'lunge') this._endLunge(); }
+    if (this.y < T || this.y > B) { this.a = -this.a; this.y = Math.max(T, Math.min(B, this.y)); if (this.state === 'lunge') this._endLunge(); }
+  }
+  _endLunge() { this.state = 'wait'; this.timer = this.phase === 3 ? 1 : 1.5; this.shake = 0.3; this._emit('slam'); }
+
+  update(dt, ctx) {
+    const { player, world, combat } = ctx;
+    this.t += dt; this.flash = Math.max(0, this.flash - dt); this.shake = Math.max(0, this.shake - dt);
+    if (this.hp <= 0) {
+      if (!this.defeated) { this.defeated = true; this.alive = false; this._setDoors(world, false); this._emit('defeat'); if (this.onDefeat) this.onDefeat(); }
+      return;
+    }
+    const fast = this.phase === 3 ? 1.35 : this.phase === 2 ? 1.15 : 1;
+    if (!this.active) {
+      // coils slowly round the middle of the cavern
+      this._steer(this.cx + Math.cos(this.t * 0.6) * 90, this.cy + Math.sin(this.t * 0.9) * 40, 50, 2, dt);
+      if (this._inside(player, 3 * TS)) this.active = true;
+    } else {
+      if (!this._closed) { this._closed = true; this._setDoors(world, true, player); this._emit('roar'); }
+      switch (this.state) {
+        case 'wait': { // swim round the flame at a distance
+          const o = this.t * 0.9 * fast;
+          this._steer(player.x + Math.cos(o) * 80, player.y + Math.sin(o * 1.3) * 60, 95 * fast, 3.2, dt);
+          this.timer -= dt;
+          if (this.timer <= 0) {
+            const plan = this.phase === 1 ? ['lunge', 'spikes'] : this.phase === 2 ? ['lunge', 'ring', 'spikes', 'lunge'] : ['lunge', 'summon', 'spikes', 'ring', 'lunge'];
+            this.next = plan[this.cycle++ % plan.length];
+            this.state = 'tell'; this.timer = TELL; this.shake = TELL * 0.5;
+            if (this.next === 'spikes') {
+              const top = -(this.arena.y1 + 1) * TS + 8, n = this.phase === 1 ? 4 : 6;
+              this.marks = Array.from({ length: n }, (_, k) => ({ x: player.x + (k - (n - 1) / 2) * 26 + (this.cycle % 2 ? 13 : 0), y: top }));
+            }
+            this._emit('tell', this.next);
+          }
+          break;
+        }
+        case 'tell':
+          this.speed *= Math.pow(0.05, dt);
+          this.x += Math.cos(this.a) * this.speed * dt; this.y += Math.sin(this.a) * this.speed * dt;
+          if (this.next === 'lunge') { this.aim = Math.atan2(player.y - this.y, player.x - this.x); this.a += Math.atan2(Math.sin(this.aim - this.a), Math.cos(this.aim - this.a)) * Math.min(1, dt * 8); }
+          this.timer -= dt;
+          if (this.timer <= 0) {
+            this._emit('attack', this.next);
+            if (this.next === 'lunge') { this.a = this.aim; this.speed = 330 * fast; this.state = 'lunge'; this.timer = 0.7; break; }
+            if (this.next === 'spikes') { for (const m of this.marks) { combat.spawnHostile(m.x, m.y, 0, 60, true); combat.shots[combat.shots.length - 1].crystal = true; } this.marks = []; }
+            if (this.next === 'ring') for (let k = 1; k < N; k += 2) {
+              const s = this.segs[k], p = this.segs[k - 1], dx = p.x - s.x, dy = p.y - s.y, d = Math.hypot(dx, dy) || 1;
+              for (const side of [-1, 1]) { combat.spawnHostile(s.x, s.y, -dy / d * side * 90, dx / d * side * 90, false); combat.shots[combat.shots.length - 1].crystal = true; }
+            }
+            if (this.next === 'summon' && ctx.spawn) { const tl = this.segs[N - 1]; for (const o of [-10, 10]) ctx.spawn('prism', tl.x + o, tl.y); }
+            this.state = 'wait'; this.timer = this.phase === 3 ? 1.1 : 1.6;
+          }
+          break;
+        case 'lunge':
+          this.x += Math.cos(this.a) * this.speed * dt; this.y += Math.sin(this.a) * this.speed * dt;
+          this.timer -= dt;
+          if (this.timer <= 0) { this.state = 'wait'; this.timer = this.phase === 3 ? 1 : 1.5; }
+          break;
+      }
+    }
+    this._clamp();
+    // the body follows the head like a chain
+    this.segs[0].x = this.x; this.segs[0].y = this.y;
+    for (let k = 1; k < N; k++) {
+      const s = this.segs[k], p = this.segs[k - 1], dx = s.x - p.x, dy = s.y - p.y, d = Math.hypot(dx, dy) || 1;
+      if (d > GAP) { s.x = p.x + dx / d * GAP; s.y = p.y + dy / d * GAP; }
+    }
+    if (this.active && !player.dashing) {
+      if (Math.hypot(player.x - this.x, player.y - this.y) < this.r + 3) player.hurt(1);
+      else for (let k = 1; k < N; k++) { const s = this.segs[k]; if (Math.hypot(player.x - s.x, player.y - s.y) < 8 - k * 0.3 + 3) { player.hurt(1); break; } }
+    }
+  }
+}

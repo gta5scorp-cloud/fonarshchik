@@ -165,6 +165,27 @@ MAT[TILE.GHOST] = {
   }
 };
 
+// blue crystal: big flat facets (Worley cells), each lit by its own angle, a bright edge, sparkles
+MAT[TILE.CRYSTAL] = {
+  r: 'crystal', f: (S, x, y) => {
+    const w = worley(S + 95, x + 0.5, y + 0.5, 6);
+    if (w.d2 - w.d1 < 0.7) return 5.4;
+    let v = 1.6 + w.id * 3.2 - ((x - w.fx) * 0.6 + (y - w.fy)) / 6;
+    if (hash2(S + 96, x, y) > 0.985) v = 6.5;
+    return v;
+  }
+};
+// marble blocks of the Lighthouse: pale, softly veined, thin joints
+MAT[TILE.MARBLE] = {
+  r: 'marble', f: (S, x, y) => {
+    const row = Math.floor(y / 6), off = (row & 1) * 7, ir = ((y % 6) + 6) % 6, ic = ((x + off) % 14 + 14) % 14;
+    if (ir === 5 || ic === 13) return 1.4;
+    let v = 3.8 + (hash2(S + 97, Math.floor((x + off) / 14), row) - 0.5) * 0.9 + (ir === 0 ? 0.9 : 0) - ir * 0.12;
+    if (Math.abs(fbm(S + 98, x / 9, y / 6, 3) - 0.5) < 0.02) v -= 1.3;
+    return v;
+  }
+};
+
 const WMAT = {
   [WALL.STONE]: {
     r: 'wStone', f: (S, x, y) => {
@@ -206,6 +227,17 @@ WMAT[WALL.GEAR] = {
     return v;
   }
 };
+// geode walls: dark violet stone glittering with tiny crystals
+WMAT[WALL.GEODE] = {
+  r: 'wGeode', f: (S, x, y) => {
+    const w = worley(S + 99, x, y, 7);
+    if (w.d2 - w.d1 < 0.8) return 0.3;
+    let v = 1.6 + w.id * 1.6 - ((x - w.fx) + (y - w.fy)) / 10;
+    if (hash2(S + 100, x, y) > 0.97) v = 4.4;
+    return v;
+  }
+};
+WMAT[WALL.MARBLE] = { r: 'wMarble', f: (S, x, y) => MAT[TILE.MARBLE].f(S + 7, x, y) * 0.8 };
 const plaster = (S, x, y) => {
   let v = 2.6 + (fbm(S + 27, x / 9, y / 9, 3) - 0.5) * 1.6;
   const crack = Math.abs(fbm(S + 28, x / 14, y / 5, 2) - 0.5);
@@ -351,6 +383,8 @@ export function renderChunk(world, cx, cy, createCanvas) {
     else if (d.kind === 'rosewin') drawRoseWindow(wctx, px + 4, py + 4, d);
     else if (d.kind === 'truss') drawTruss(fctx, px, py, d);
     else if (d.kind === 'pivot') drawPivot(fctx, px, py);
+    else if (d.kind === 'spire') drawSpire(fctx, px, py, d);
+    else if (d.kind === 'railing') drawRailing(fctx, d, toPx);
     else if (d.kind === 'dial') wctx.drawImage(dialCanvas(), px + 4 - DIAL_R - 6, py + 4 - DIAL_R - 6);
   }
 
@@ -693,3 +727,25 @@ export function sealDoorSprite(open) {
   return c;
 }
 const top0 = (y, h) => y - h * TS + TS;
+
+// ---------- the crystal caves and the Lighthouse ----------
+const CRY = [[[20, 16, 64], [46, 74, 176], [92, 200, 232], [220, 255, 255]], [[40, 14, 64], [120, 50, 170], [210, 120, 240], [255, 230, 255]]];
+// a great crystal spire growing up from a floor (or down from a ceiling): a faceted blade with a
+// lit left face, a dark right face and a bright edge
+function drawSpire(ctx, x, y, d) {
+  const H = d.h * TS + 4, W = Math.max(3, Math.round(H / 3.2)), C = CRY[d.hue || 0], up = d.up;
+  const bx = x + 4, by = up ? y + TS : y;
+  for (let j = 0; j < H; j++) {
+    const half = Math.round(W * (1 - j / H));
+    for (let i = -half; i <= half; i++) {
+      const c = i === -half || i === half ? C[0] : i < 0 ? (j % 7 === 3 ? C[3] : C[2]) : i === 0 ? C[3] : C[1];
+      px(ctx, bx + i, up ? by - 1 - j : by + j, c);
+    }
+  }
+}
+// the gallery railing: iron posts and a rail along the edge of the summit
+function drawRailing(ctx, d, toPx) {
+  const [x0, y0] = toPx(d.x, d.y), [x1] = toPx(d.x1, d.y);
+  for (let x = x0; x <= x1 + 7; x++) { px(ctx, x, y0 + 1, [40, 34, 56]); px(ctx, x, y0, [150, 140, 180]); px(ctx, x, y0 + 5, [40, 34, 56]); }
+  for (let x = x0; x <= x1 + 7; x += 6) { px(ctx, x, y0, [60, 52, 80], 1, 8); px(ctx, x, y0 - 1, [200, 190, 230], 2, 1); }
+}

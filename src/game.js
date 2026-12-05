@@ -6,6 +6,8 @@ import { makeEnemy, updateEnemy } from './enemies.js';
 import { SpiderBoss } from './boss.js';
 import { RavenBoss } from './raven.js';
 import { KeeperBoss } from './keeper.js';
+import { SerpentBoss } from './serpent.js';
+import { ShadeBoss } from './shade.js';
 import { BOSSES } from './map.js';
 import { makeRng } from './rng.js';
 import { LINES, SHOP } from './dialogue.js';
@@ -28,6 +30,7 @@ export class Game {
     this.fires = new Map(); // key -> {x, y, t}: thorn/web tiles burning away
     this.shards = 0; this.met = false; this.knownMap = false; this.knownRoofs = false; this.bundle = null; this.dialogue = null;
     this.lastGreat = 'square'; this.seen = new Set(); this.room = null;
+    this.ended = false; this.stats = { deaths: 0, time: 0 };
     this.woke = new Set(); this.echoes = new Set(); this.time = 0; this.memories = new Set(); this.pendingMemory = null; this.prologue = false;
     const d = saveData;
     this.player = new Player(0, 0);
@@ -46,11 +49,17 @@ export class Game {
     this.spider = make('spider', SpiderBoss, d && d.boss);
     this.raven = make('raven', RavenBoss, d && d.raven);
     this.keeper = make('keeper', KeeperBoss, d && d.keeper);
+    this.serpent = make('serpent', SerpentBoss, d && d.serpent);
+    this.shade = make('shade', ShadeBoss, d && d.shade);
+    if (this.shade) { const l = this._great('lens'); if (l) this.shade.floorY = -(l.y - 2) * TS; }
+    // Vera, asleep inside a crystal in the heart of the mountain
+    const hr = this.world.byId['cr-heart'];
+    if (hr) { const vx = hr.anchor.x - 7; this.vera = { x: vx, y: this.world.floorBelow(vx, hr.anchor.y, hr.y0 + 1) }; }
     this._spawnEnemies();
     this._powerUp();
   }
 
-  get bosses() { return [this.spider, this.raven, this.keeper].filter(Boolean); }
+  get bosses() { return [this.spider, this.raven, this.keeper, this.serpent, this.shade].filter(Boolean); }
   // the boss that matters now: the one whose lair the flame is in, else the next one to beat
   get boss() {
     const bs = this.bosses;
@@ -78,8 +87,8 @@ export class Game {
   // what the sky panorama shows: rings on the Lighthouse, districts whose windows burn again
   progress() {
     const st = this.lanternStats(), done = (z) => !!st[z] && st[z].lit === st[z].total;
-    const rings = ['spider', 'raven', 'keeper'].filter(id => !this[id]).length;
-    return { rings, awake: { hub: this.hubLife ? this.hubLife() : 0, catacombs: done('catacombs'), roofs: done('roofs'), clock: done('clock') } };
+    const rings = Math.min(4, ['spider', 'raven', 'keeper', 'serpent'].filter(id => !this[id]).length);
+    return { rings, lens: this.shade ? 0 : 1, storm: this.shade ? 1 : 0, awake: { hub: this.hubLife ? this.hubLife() : 0, catacombs: done('catacombs'), roofs: done('roofs'), clock: done('clock'), crystal: done('crystal') } };
   }
 
   get sparks() { return this.player.sparks; }
@@ -111,6 +120,9 @@ export class Game {
     if (d.boss) { const a = this._great('arena'); a.locked = false; a.lit = true; }
     if (d.raven) { const a = this._great('roost'); a.locked = false; a.lit = true; }
     if (d.keeper) { const a = this._great('dial'); a.locked = false; a.lit = true; }
+    if (d.serpent) { const a = this._great('scales'); a.locked = false; a.lit = true; }
+    if (d.shade) { const a = this._great('lens'); a.locked = false; a.lit = true; }
+    this.ended = !!d.ended; this.stats = { deaths: 0, time: 0, ...(d.stats || {}) };
   }
 
   _great(id) { return this.world.lanterns.find(l => l.great && l.id === id); }
@@ -130,7 +142,7 @@ export class Game {
     return {
       v: 1, sparks: p.sparks, hp: p.hp, maxHp: p.maxHp, shards: this.shards, items: [...this.collected], abilities: [...p.abilities],
       lit: this.world.lanterns.filter(l => l.lit).map(l => key(l.x, l.y)), visited: [...this.visited], lastGreat: this.lastGreat,
-      boss: !this.spider, raven: !this.raven, keeper: !this.keeper, echoes: [...this.echoes], burnt: [...this.burnt], seen: [...this.seen].filter(k => !k.startsWith('_')), bought: [...this.bought], met: this.met, woke: [...this.woke], memories: [...this.memories], prologue: this.prologue, broken: [...this.broken], knownMap: this.knownMap, bundle: this.bundle,
+      boss: !this.spider, raven: !this.raven, keeper: !this.keeper, serpent: !this.serpent, shade: !this.shade, ended: this.ended, stats: this.stats, echoes: [...this.echoes], burnt: [...this.burnt], seen: [...this.seen].filter(k => !k.startsWith('_')), bought: [...this.bought], met: this.met, woke: [...this.woke], memories: [...this.memories], prologue: this.prologue, broken: [...this.broken], knownMap: this.knownMap, bundle: this.bundle,
     };
   }
   save() { this.store.save(JSON.stringify(this.serialize())); this.events.push({ type: 'saved' }); }
@@ -238,7 +250,8 @@ export class Game {
     this.lastGreat = B.great;
     this.events.push({ type: 'ability', id: B.ability });
     this._powerUp();
-    this.say({ dash: 'dashGot', pink: 'pinkGot', ghost: 'ghostGot' }[B.ability]);
+    if (id === 'shade') { this.ended = true; this.events.push({ type: 'ending' }); this.save(); return; }
+    this.say({ dash: 'dashGot', pink: 'pinkGot', ghost: 'ghostGot', bubble: 'bubbleGot' }[B.ability]);
     this._memory(B.great);
     this.save();
   }
@@ -299,7 +312,7 @@ export class Game {
   _die() {
     const p = this.player;
     this.bundle = p.sparks > 0 ? { x: p.x, y: p.y, amount: p.sparks } : null;
-    p.sparks = 0; p.hp = p.maxHp; p.inv = 1.5;
+    p.sparks = 0; p.hp = p.maxHp; p.inv = 1.5; this.stats.deaths++;
     this.events.push({ type: 'death', x: p.x, y: p.y });
     this.combat.shots.length = 0;
     for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); } // the arena resets
@@ -312,7 +325,7 @@ export class Game {
   update(dt, input = {}) {
     if (this.dialogue) return;
     const p = this.player, w = this.world;
-    this.time += dt;
+    this.time += dt; this.stats.time += dt;
     this.flashCd = Math.max(0, (this.flashCd || 0) - dt);
     if (input.flash) this._flash();
     const dashTo = input.dash || (input.tap && { x: input.tap.x - p.x, y: input.tap.y - p.y });
@@ -356,6 +369,8 @@ export class Game {
       const b = this.pendulum(pd);
       if (Math.hypot(b.x - p.x, b.y - p.y) < 9) { p.hurt(1); break; }
     }
+    // Vera in her crystal
+    if (this.vera && !this.ended && !this.seen.has('veraFound') && Math.hypot(this.vera.x * TS + 4 - p.x, -this.vera.y * TS - 14 - p.y) < 26) { this.seen.add('veraFound'); this.say('veraFound'); this.save(); }
     // Vera's echoes
     for (const e of this.echoesShown()) if (Math.hypot(e.x * TS + 4 - p.x, -(e.y + 1) * TS - 2 - p.y) < 16) { this._hearEcho(e); break; }
     // the sealed door melts when the pink flame comes near
@@ -384,6 +399,8 @@ export class Game {
       else if (p.abilities.has('dash') && !this.seen.has('talkRoofs')) { this.seen.add('talkRoofs'); this.say('lamplighterRoofs'); this.save(); }
       else if (p.abilities.has('pink') && !this.seen.has('talkPink')) { this.seen.add('talkPink'); this.say('lamplighterPink'); this.save(); }
       else if (p.abilities.has('ghost') && !this.seen.has('talkGhost')) { this.seen.add('talkGhost'); this.say('lamplighterGhost'); this.save(); }
+      else if (p.abilities.has('bubble') && !this.seen.has('talkBubble')) { this.seen.add('talkBubble'); this.say('lamplighterBubble'); this.save(); }
+      else if (this.ended && !this.seen.has('talkEnd')) { this.seen.add('talkEnd'); this.say('lamplighterEnd'); this.save(); }
       else this.events.push({ type: 'shop' });
     }
     this.atNpc = nearNpc;
@@ -391,7 +408,7 @@ export class Game {
     const [tx, ty] = tileOf(p.x, p.y);
     const near = (t) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => w.get(tx + dx, ty + dy) === t);
     if (!this.seen.has('plank') && !p.abilities.has('dash') && near(TILE.PLANK)) { this.seen.add('plank'); this.say('plank'); }
-    if (!this.seen.has('water') && p.inWater) { this.seen.add('water'); this.say('water'); }
+    if (!this.seen.has('water') && p.inWater && !p.abilities.has('bubble')) { this.seen.add('water'); this.say('water'); }
     if (!p.abilities.has('pink')) {
       const nearAny = (t) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (w.get(tx + dx, ty + dy) === t && !this._doorTile(tx + dx, ty + dy)) return true; return false; };
       if (!this.seen.has('thorn') && nearAny(TILE.THORN)) { this.seen.add('thorn'); this.say('thorn'); }
@@ -409,6 +426,9 @@ export class Game {
       if (r.zone === 'roofs' && !this.seen.has('roofsIntro')) { this.seen.add('roofsIntro'); this.say('roofsIntro'); }
       if (r.id === 'roof-clock' && this.room !== r && !this.seen.has('clockSign') && !this.seen.has('unsealed')) { this.seen.add('clockSign'); this.say('clockSign'); }
       if (r.zone === 'clock' && !this.seen.has('clockIntro')) { this.seen.add('clockIntro'); this.say('clockIntro'); }
+      if (r.zone === 'crystal' && !this.seen.has('crystalIntro')) { this.seen.add('crystalIntro'); this.say('crystalIntro'); }
+      if (r.zone === 'lighthouse' && !this.seen.has('lighthouseIntro')) { this.seen.add('lighthouseIntro'); this.say('lighthouseIntro'); }
+      if (r.id === 'cr-lake' && !p.abilities.has('bubble') && !this.seen.has('lakeHint')) { this.seen.add('lakeHint'); this.say('lakeHint'); }
       this.room = r;
     }
     if (p.dead) this._die();

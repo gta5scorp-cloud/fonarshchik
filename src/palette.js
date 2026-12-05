@@ -33,6 +33,10 @@ export const RAMPS = {
   plasterC: ramp('#2a2150', '#3b3170', '#52478f', '#6c62aa', '#8a82c2', '#aea8da'), // lavender
   brass:   ramp('#1e1008', '#3a2210', '#5e3a16', '#8a5a1e', '#b8822c', '#e0b048', '#fff0a0'),
   ghost:   ramp('#2a3a6a', '#3e5a90', '#5a86b8', '#82b8dc', '#b4e4f4', '#e8fcff'),
+  crystal: ramp('#141040', '#22207a', '#2e4ab0', '#3a86d0', '#5cc8e8', '#a8f0f8', '#f0ffff'),
+  wGeode:  ramp('#0c0818', '#151026', '#1e1634', '#2a1e46', '#382858'),
+  marble:  ramp('#3a3450', '#5a5474', '#7e7896', '#a49ebc', '#c8c4dc', '#e8e6f4', '#ffffff'),
+  wMarble: ramp('#1c1a2c', '#28263c', '#36334e', '#454262', '#555274'),
   wGear:   ramp('#150e18', '#231620', '#32212b', '#432d36', '#563b42'),
 };
 

@@ -54,7 +54,8 @@ export class Player {
     this.dashCd = Math.max(0, this.dashCd - dt);
     const [tx, ty] = tileOf(this.x, this.y);
     this.inWater = world.get(tx, ty) === TILE.WATER;
-    const slow = this.inWater ? 0.6 : 1;
+    const bubble = this.abilities.has('bubble');
+    const slow = this.inWater ? (bubble ? 0.85 : 0.6) : 1;
 
     if (this.dashT > 0) {
       this.vx = this.dx * DASH_SPEED; this.vy = this.dy * DASH_SPEED;
@@ -78,7 +79,7 @@ export class Player {
     }
     this._move(world, this.vx * dt, this.vy * dt);
 
-    if (this.inWater) {
+    if (this.inWater && !this.abilities.has('bubble')) {
       this.waterT += dt;
       if (this.waterT >= WATER_TICK && this.hurt(1)) this.waterT = 0;
     } else this.waterT = 0;

@@ -7,7 +7,7 @@ const world = new World(1);
 
 // flood fill over passable tiles from the start point. dash: planks break and walls of wind
 // can be crossed; pink: thorns and webs burn
-function reach(w, dash, pink = dash, ghost = pink) {
+function reach(w, dash, pink = dash, ghost = pink, water = true) {
   const seal = new Set((w.gates.find(g => g.kind === 'seal') || { tiles: [] }).tiles.map(([x, y]) => x + ',' + y));
   const seen = new Uint8Array(w.W * w.H);
   const idx = (x, y) => (y - w.yMin) * w.W + x;
@@ -15,6 +15,7 @@ function reach(w, dash, pink = dash, ghost = pink) {
   const pass = (x, y) => {
     const t = w.get(x, y);
     if (!dash && windWall(x, y)) return false;
+    if (!water && t === TILE.WATER) return false;
     return !isSolid(t) || (dash && t === TILE.PLANK) || (pink && isBurnable(t)) || (ghost && t === TILE.GHOST) || (pink && seal.has(x + ',' + y));
   };
   const s = w.start; const q = [[s.x, s.y]]; seen[idx(s.x, s.y)] = 1;
@@ -76,7 +77,7 @@ test('every wind gate is a wall of wind across its tunnel; flame gates are thorn
   assert.equal(winds.length, 2);
   for (const g of winds) { assert.ok(g.wind.wall); assert.ok(Math.abs(g.wind.fx) + Math.abs(g.wind.fy) >= 1000); assert.ok(g.tiles.length >= 10); }
   const flames = world.gates.filter(g => g.kind === 'flame');
-  assert.equal(flames.length, 4);
+  assert.equal(flames.length, 5);
   for (const g of flames) assert.ok(g.tiles.length >= 4 && g.tiles.every(([x, y]) => isBurnable(world.get(x, y))), g.from + '->' + g.to);
   assert.ok(flames.some(g => world.get(...g.tiles[0]) === TILE.WEB), 'webs underground');
   assert.ok(flames.some(g => world.get(...g.tiles[0]) === TILE.THORN), 'thorns on the roofs');
@@ -101,10 +102,10 @@ test('Great lanterns: square (lit) in the hub, crypt and arena in the catacombs'
   assert.equal(world.roomAt(g.square.x, g.square.y).id, 'hub-street');
 });
 
-test('flame shards: nine in the world plus one in the shop; four embers', () => {
+test('flame shards: ten in the world plus one in the shop; four embers', () => {
   const shards = world.items.filter(i => i.kind === 'shard');
-  assert.equal(shards.length, 9);
-  assert.equal(new Set(shards.map(s => s.id)).size, 9);
+  assert.equal(shards.length, 10);
+  assert.equal(new Set(shards.map(s => s.id)).size, 10);
   assert.equal(world.items.filter(i => i.kind === 'ember').length, 4);
 });
 
@@ -114,7 +115,7 @@ test('the clock tower: behind the seal; ghost walls hide its secrets and the cha
   for (const id of ['clock-echo', 'clock-vault', 'cat-chapel']) assert.ok(!roomReached(world, world.byId[id], noGhost), id + ' needs the ghost light');
   const noSeal = reach(world, true, false, false);
   assert.ok(!roomReached(world, world.byId['clock-hall'], noSeal), 'the seal holds without the pink flame');
-  assert.equal(world.gates.filter(g => g.kind === 'ghost').length, 3);
+  assert.equal(world.gates.filter(g => g.kind === 'ghost').length, 4);
   assert.ok(world.pendulums.length >= 4);
   assert.equal(world.echoes.length, 4);
 });
@@ -154,4 +155,19 @@ test('deterministic for a seed', () => {
   const a = new World(7), b = new World(7);
   assert.deepEqual(a.fg, b.fg);
   assert.deepEqual(a.wall, b.wall);
+});
+
+test('the mountain: caves behind the dial, the lake guards the heart, the Lighthouse on top', () => {
+  const all = reach(world, true, true, true);
+  for (const id of ['cr-mouth', 'cr-hall', 'cr-boss', 'cr-lake', 'cr-heart', 'lh-stair', 'lh-lens']) assert.ok(roomReached(world, world.byId[id], all), id);
+  const noGhost = reach(world, true, true, false);
+  assert.ok(!roomReached(world, world.byId['cr-mouth'], noGhost), 'the caves need the ghost light');
+  const dry = reach(world, true, true, true, false);
+  assert.ok(roomReached(world, world.byId['cr-boss'], dry), 'the serpent is reached dry');
+  assert.ok(!roomReached(world, world.byId['cr-heart'], dry), 'the heart lies beyond deep water');
+  const lake = world.byId['cr-lake'];
+  let water = 0; for (let y = lake.y0; y <= lake.y1; y++) for (let x = lake.x0; x <= lake.x1; x++) if (world.get(x, y) === TILE.WATER) water++;
+  assert.ok(water > 200, 'the lake is flooded: ' + water);
+  assert.ok(world.lens && world.lens.y < 0);
+  for (const g of ['rift', 'scales', 'heart', 'lens']) assert.ok(world.lanterns.some(l => l.great && l.id === g), g);
 });

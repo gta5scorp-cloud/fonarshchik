@@ -136,6 +136,8 @@ export class Sound {
         catacombs: this._bed([[55, 0], [82.41, 4], [110, -3], [130.81, 5]], 'sawtooth', 260, 0.06),
         roofs: this._bed([[146.83, -3], [220, 4], [277.18, -6], [329.63, 3], [440, 0]], 'sine', 1400, 0.05), // airy D lydian
         clock: this._bed([[98, 0], [146.83, -4], [196, 5], [233.08, -3], [293.66, 2]], 'triangle', 700, 0.045), // G minor, warm brass
+        crystal: this._bed([[110, 0], [164.81, 3], [207.65, -4], [246.94, 5], [329.63, -2]], 'sine', 1800, 0.05), // A, a cold open fifth with a glassy major third
+        lighthouse: this._bed([[87.31, 0], [130.81, -3], [174.61, 4], [220, -5], [261.63, 2]], 'triangle', 1100, 0.045), // F, wide and calm
         boss: this._bed([[73.42, 0], [77.78, 6], [110, -5], [146.83, 3]], 'sawtooth', 700, 0),
       };
       const tick = () => { // hub twinkles, catacomb drips
@@ -143,6 +145,8 @@ export class Sound {
         const t = this.ac.currentTime;
         if (this.cur === 'hub') this._tone(NOTES[Math.floor(Math.random() * NOTES.length)] * 2, 'sine', t, 1.5, 0.025);
         else if (this.cur === 'catacombs') { const f = 1200 + Math.random() * 900; this._sweep(f, f * 1.8, 'sine', t, 0.12, 0.04); }
+        else if (this.cur === 'crystal') { const f = [1318.5, 1567.98, 1760, 2093, 2637][Math.floor(Math.random() * 5)]; this._tone(f, 'sine', t, 2.6, 0.022); this._tone(f * 1.5, 'sine', t + 0.07, 2, 0.01); } // the crystals ring
+        else if (this.cur === 'lighthouse') { if (Math.random() < 0.5) this.wind(); else this._tone([349.23, 440, 523.25, 698.46][Math.floor(Math.random() * 4)], 'sine', t, 3, 0.02); }
         else if (this.cur === 'roofs') { if (Math.random() < 0.4) this.wind(); else this._tone([587.33, 659.25, 739.99, 880, 987.77][Math.floor(Math.random() * 5)] * 2, 'sine', t, 2.2, 0.02); }
         setTimeout(tick, 1200 + Math.random() * 2600);
       };

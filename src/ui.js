@@ -13,7 +13,7 @@ const DIM = [190, 170, 230];
 const OUT = [20, 8, 34];
 const RED = [[255, 170, 170], [230, 70, 90]];
 const BTN = 15;
-const SPEAKER = { intro: 'ФОНАРЩИК ФОМА', lamplighterRoofs: 'ФОНАРЩИК ФОМА', lamplighterPink: 'ФОНАРЩИК ФОМА', dashGot: 'ГОЛОС ФОНАРЯ', pinkGot: 'ГОЛОС ФОНАРЯ', ghostGot: 'ГОЛОС ФОНАРЯ', lamplighterGhost: 'ФОНАРЩИК ФОМА', clockIntro: 'ГОЛОС ФОНАРЯ' };
+const SPEAKER = { intro: 'ФОНАРЩИК ФОМА', lamplighterRoofs: 'ФОНАРЩИК ФОМА', lamplighterPink: 'ФОНАРЩИК ФОМА', dashGot: 'ГОЛОС ФОНАРЯ', pinkGot: 'ГОЛОС ФОНАРЯ', ghostGot: 'ГОЛОС ФОНАРЯ', lamplighterGhost: 'ФОНАРЩИК ФОМА', clockIntro: 'ГОЛОС ФОНАРЯ', bubbleGot: 'ГОЛОС ФОНАРЯ', crystalIntro: 'ГОЛОС ФОНАРЯ', lighthouseIntro: 'ГОЛОС ФОНАРЯ', lakeHint: 'ГОЛОС ФОНАРЯ', veraFound: 'ГОЛОС ФОНАРЯ', lamplighterBubble: 'ФОНАРЩИК ФОМА', lamplighterEnd: 'ФОНАРЩИК ФОМА' };
 
 function panel(ctx, x, y, w, h, hot = false) {
   x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
@@ -172,7 +172,7 @@ export class UI {
     const cx = Math.floor(view.w / 2), top = view.safeTop || 0, bot = view.h - (view.safeBot || 0);
     this.rects = {};
     if (mode === 'title') return this.title(ctx, view, t, s, cx, top, bot);
-    if (mode === 'prologue') return;
+    if (mode === 'prologue' || mode === 'ending') return;
     const g = s.game; s.mode = mode;
     this.hud(ctx, view, t, s, g, top, bot, cx);
     if (mode === 'play') this.controls(ctx, view, t, s, g);
@@ -370,7 +370,7 @@ export class UI {
 
   map(ctx, view, t, g, top, bot, cx) {
     if (!this.minimap || this.minimap.world !== g.world) this.minimap = new MiniMap(g.world);
-    const SECRET = new Set(['cat-secret1', 'cat-secret2', 'cat-cocoon', 'roof-dovecote', 'roof-attic', 'roof-cliff', 'roof-clock', 'clock-echo', 'clock-vault', 'cat-chapel']);
+    const SECRET = new Set(['cat-secret1', 'cat-secret2', 'cat-cocoon', 'roof-dovecote', 'roof-attic', 'roof-cliff', 'roof-clock', 'clock-echo', 'clock-vault', 'cat-chapel', 'cr-geode']);
     const known = (r) => g.visited.has(r.id) ? 'visited' : (!SECRET.has(r.id) && ((g.knownMap && r.zone === 'catacombs') || (g.knownRoofs && r.zone === 'roofs') || (g.knownClock && r.zone === 'clock'))) ? 'known' : null;
     Object.assign(this.rects, this.minimap.draw(ctx, view, t, g, top, bot, known));
   }

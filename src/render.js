@@ -122,6 +122,12 @@ export class Lighting {
         glows.push({ x: d.x * TS + 8, y: -(d.y + 1) * TS - 1, rgb: n255(WINDOW_LIGHT[d.hue], 0.5), r: 14 });
       } else if (d.kind === 'gear') { // the clockwork gives off a faint warm glow of polished brass
         L.addSource(d.x - left, top - d.y, [0.2, 0.13, 0.06]);
+      } else if (d.kind === 'spire') { // great crystal spires shine cold from within
+        const pulse = 0.8 + 0.2 * Math.sin(t * 1.3 + d.v * 30);
+        const c = d.hue ? [0.32 * pulse, 0.16 * pulse, 0.5 * pulse] : [0.14 * pulse, 0.32 * pulse, 0.55 * pulse];
+        const ty = d.up ? d.y + Math.floor(d.h / 2) : d.y - Math.floor(d.h / 2);
+        L.addSource(d.x + 1 - left, top - ty, c);
+        glows.push({ x: d.x * TS + 8, y: -(ty + 1) * TS + 4, rgb: c, r: 18 + d.h * 3 });
       } else if (d.kind === 'mushroom' || d.kind === 'crystal') {
         const pulse = 0.75 + 0.25 * Math.sin(t * 2 + d.v * 20);
         const c = n255(MUSHROOM_LIGHT[d.hue], 0.7 * pulse);

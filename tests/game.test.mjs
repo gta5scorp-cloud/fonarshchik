@@ -325,3 +325,62 @@ test('after waking Tikhon the flame travels between burning Great lanterns', () 
   assert.equal(g.world.roomAt(Math.floor(g.player.x / 8), -Math.floor(g.player.y / 8) - 1).id, 'cat-crypt');
   assert.equal(g.travel('dial'), false, 'not to a lantern that does not burn');
 });
+
+test('the crystal serpent: its body hurts, its head takes hits, defeat gives the bubble of light', () => {
+  const st = mem(), g = new Game(1, st), s = g.serpent, p = g.player;
+  assert.ok(s && s.segs.length > 8);
+  // the flame flies into the lair: it wakes, the doors grow shut
+  p.x = s.cx; p.y = s.cy + 40; s.update(1 / 60, g.ctx()); s.update(1 / 60, g.ctx());
+  assert.ok(s.active && s.doors.length > 0);
+  // the chain keeps its links together
+  for (let i = 0; i < 240; i++) { p.inv = 9; s.update(1 / 60, g.ctx()); }
+  for (let k = 1; k < s.segs.length; k++) assert.ok(Math.hypot(s.segs[k].x - s.segs[k - 1].x, s.segs[k].y - s.segs[k - 1].y) <= 10.01);
+  // a body segment hurts
+  p.inv = 0; const hp = p.hp; p.x = s.segs[5].x; p.y = s.segs[5].y; s.update(1 / 60, g.ctx());
+  assert.equal(p.hp, hp - 1);
+  s.onHit(999); s.update(1 / 60, g.ctx());
+  assert.equal(g.serpent, null);
+  assert.ok(p.abilities.has('bubble'));
+  assert.equal(s.doors.length, 0);
+  assert.equal(g.progress().rings, 1);
+  assert.equal(parseSave(st.raw).serpent, true);
+  assert.equal(new Game(1, st, parseSave(st.raw)).serpent, null);
+});
+
+test('the bubble of light: water no longer puts the flame out', async () => {
+  const { Player } = await import('../src/player.js');
+  const water = { get: () => 9, set() { } };
+  const a = new Player(0, 0); for (let i = 0; i < 120; i++) a.update(1 / 60, water, null);
+  assert.ok(a.hp < 4);
+  const b = new Player(0, 0); b.abilities.add('bubble'); for (let i = 0; i < 120; i++) b.update(1 / 60, water, null);
+  assert.equal(b.hp, 4);
+});
+
+test("the keeper's shade: beam, tears and hands; its defeat lights the Lighthouse and ends the story", () => {
+  const st = mem(), g = new Game(1, st), s = g.shade, p = g.player;
+  const lens = g.world.lanterns.find(l => l.id === 'lens');
+  assert.ok(s.floorY < 0 && s.home.y < s.floorY);
+  p.x = s.cx + 30; p.y = s.floorY - 20; s.update(1 / 60, g.ctx());
+  assert.ok(s.active);
+  const seen = new Set();
+  for (let i = 0; i < 60 * 25; i++) { p.inv = 9; s.update(1 / 60, g.ctx()); if (s.state === 'tell') seen.add(s.next); if (s.state === 'beam') assert.ok(s.beam); }
+  for (const a of ['beam', 'tears', 'grasp']) assert.ok(seen.has(a), a);
+  s.hp = 40; for (let i = 0; i < 60 * 30; i++) { p.inv = 9; s.update(1 / 60, g.ctx()); if (s.state === 'tell') seen.add(s.next); }
+  assert.ok(seen.has('eclipse'));
+  g.events.length = 0; s.onHit(999); s.update(1 / 60, g.ctx());
+  assert.equal(g.shade, null);
+  assert.ok(g.ended && lens.lit);
+  assert.ok(g.events.some(e => e.type === 'ending'));
+  assert.equal(g.progress().lens, 1);
+  const d = parseSave(st.raw);
+  assert.equal(d.shade, true); assert.equal(d.ended, true);
+  const g2 = new Game(1, st, d);
+  assert.ok(g2.ended && g2.shade === null);
+});
+
+test('Vera sleeps in her crystal in the heart of the mountain', () => {
+  const g = new Game(1, mem()); g.seen.add('crystalIntro');
+  assert.equal(g.world.roomAt(g.vera.x, g.vera.y).id, 'cr-heart');
+  g.player.x = g.vera.x * 8 + 4; g.player.y = -g.vera.y * 8 - 14; step(g, 1);
+  assert.equal(g.dialogue && g.dialogue.key, 'veraFound');
+});

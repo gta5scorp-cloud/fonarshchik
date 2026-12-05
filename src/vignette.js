@@ -108,5 +108,45 @@ export function drawVignette(kind, t) {
     g.fillStyle = 'rgba(10,4,22,0.7)';
     for (let k = 0; k < 60; k++) { const a = k / 60 * 6.28 + t * 0.5, r = 10 + (k % 5) * 3; g.fillRect(Math.round(lx + Math.cos(a) * r * 1.6), Math.round(base - 27 + Math.sin(a) * r * 0.6), 2, 1); }
   }
+  // inside the mountain: dark violet rock, crystals that glow and hum
+  if (kind === 'mountain' || kind === 'serpent' || kind === 'crystal') {
+    g.fillStyle = 'rgb(14,8,30)'; g.fillRect(0, 0, VW, VH);
+    for (let y = 0; y < VH; y++) for (let x = 0; x < VW; x++) {
+      const edge = Math.min(y, VH - y, x * 0.6, (VW - x) * 0.6) + Math.sin(x * 0.3 + y * 0.2) * 3 + hash2(3, x >> 2, y >> 2) * 4;
+      if (edge < 9) px(x, y, edge < 5 ? 'rgb(30,18,54)' : 'rgb(22,12,42)');
+    }
+    const cryst = (x, y, h, up, hue) => { // a crystal spire
+      for (let j = 0; j < h; j++) { const w = Math.max(0, Math.round((h - j) / h * 3)); for (let i = -w; i <= w; i++) px(x + i, up ? y - j : y + j, i < 0 ? (hue ? 'rgb(240,170,255)' : 'rgb(170,240,255)') : i === 0 ? (hue ? 'rgb(190,110,230)' : 'rgb(90,180,240)') : (hue ? 'rgb(110,50,160)' : 'rgb(40,90,180)')); }
+    };
+    [[10, VH - 6, 14, 1, 0], [20, VH - 6, 8, 1, 1], [116, VH - 6, 16, 1, 0], [124, VH - 6, 9, 1, 0], [30, 4, 10, 0, 0], [96, 4, 12, 0, 1], [70, 4, 6, 0, 0]].forEach(c => cryst(...c));
+    g.save(); g.globalCompositeOperation = 'lighter';
+    for (const [x, y] of [[10, VH - 12], [116, VH - 14], [30, 8], [96, 9]]) { const f = 0.6 + 0.4 * Math.sin(t * 2 + x); g.fillStyle = `rgba(80,160,255,${0.12 * f})`; g.fillRect(x - 8, y - 8, 17, 17); }
+    g.restore();
+    if (kind === 'mountain') { // Ignat grinding the lens, Vera bringing him his supper
+      ignat(54, VH - 8);
+      for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) if (i * i + j * j < 38) px(66 + i, VH - 18 + j, (i + j < -3) ? 'rgb(220,250,255)' : 'rgb(120,200,240)');
+      const s = Math.floor(t * 6) % 2; if (s) px(60, VH - 12, 'rgb(255,240,200)');
+      const w = (t * 4) % 30; vera(100 - w, VH - 8, false); px(103 - w, VH - 11, 'rgb(160,110,60)', 3, 2);
+    }
+    if (kind === 'serpent') { // the lake: a star sinking, Vera diving after it inside a bubble of light
+      for (let y = 30; y < VH - 6; y++) for (let x = 6; x < VW - 6; x++) if ((x + y) % 2 === 0) px(x, y, `rgba(30,70,140,${0.35 + (y - 30) / 80})`);
+      for (let x = 6; x < VW - 6; x++) px(x, 30 + Math.round(Math.sin(x * 0.3 + t * 2)), 'rgb(120,190,240)');
+      const p = (t * 0.2) % 1, sx = 66, sy = 34 + p * 30;
+      px(sx - 1, sy - 1, 'rgb(255,250,220)', 3, 3);
+      const vy = 26 + Math.min(1, p * 1.4) * 30;
+      g.save(); g.globalCompositeOperation = 'lighter';
+      for (let a = 0; a < 6.28; a += 0.25) px(50 + Math.cos(a) * 7, vy - 3 + Math.sin(a) * 7, 'rgba(255,210,130,0.5)');
+      g.fillStyle = 'rgba(255,200,110,0.15)'; g.fillRect(43, vy - 10, 15, 15); g.restore();
+      vera(50, vy, true);
+    }
+    if (kind === 'crystal') { // Vera asleep inside a tall crystal, the star shard in her hands
+      const cx = 66, by = VH - 8;
+      for (let j = 0; j < 40; j++) { const w = j < 30 ? 10 : Math.round((40 - j) * 1); for (let i = -w; i <= w; i++) px(cx + i, by - j, i < -w + 2 ? 'rgba(200,250,255,0.7)' : i > w - 2 ? 'rgba(40,90,180,0.7)' : `rgba(90,170,240,${0.28 + (i + j) % 3 * 0.04})`); }
+      px(cx - 1, by - 18, 'rgb(30,20,60)', 3, 10); px(cx - 1, by - 21, 'rgb(30,20,60)', 3, 3); px(cx - 2, by - 20, 'rgb(30,20,60)', 1, 4);
+      const f = 0.6 + 0.4 * Math.sin(t * 2.5);
+      g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = `rgba(255,230,160,${0.3 * f})`; g.fillRect(cx - 5, by - 18, 11, 9); g.restore();
+      px(cx, by - 14, `rgba(255,250,220,${f})`, 1, 1);
+    }
+  }
   return C;
 }

@@ -129,3 +129,92 @@ export function drawVeraEcho(ctx, x, y, t) {
   // motes rising from her
   for (let k = 0; k < 4; k++) { const p = (t * 0.5 + k / 4) % 1; ctx.fillStyle = `rgba(190,230,255,${(1 - p) * 0.7})`; ctx.fillRect(Math.round(x - 3 + ((k * 5) % 7) + Math.sin(t * 2 + k) * 1.5), Math.round(y - 4 - p * 18), 1, 1); }
 }
+
+// Vera asleep inside a crystal in the heart of the mountain: a tall hexagonal prism of pale blue,
+// facets catching the light, smaller crystals at its foot; inside, the girl standing with her eyes
+// shut, her lantern in one hand and the star's shard held to her chest. base: the crystal and the
+// girl (lit pass); emit: glints on the edges, the lantern and the shard (they glow).
+const VERA = ['..hhh..', '.hhhhh.', '.hsssh.', '.hs-sh.', '..sss..', '.cCCCc.', 'cCC*CCc', 'cCCCCCc', '.cCCCc.', '.cCCCc.', 'cCCCCCc', 'cCCCCCc', '..s.s..', '..s.s..'];
+const VK = { h: [120, 80, 50], s: [210, 190, 200], '-': [90, 70, 90], c: [110, 50, 70], C: [160, 70, 90], '*': [255, 250, 220] };
+export function drawVeraCrystal(ctx, x, y, t, base) {
+  x = Math.round(x); y = Math.round(y);
+  const H = 36, W = 11;
+  const shape = (j) => j < H - 8 ? W - (j < 3 ? 3 - j : 0) : Math.max(0, Math.round((H - j) * W / 8));
+  if (base) {
+    // little crystals at the foot
+    for (const [ox, h, w] of [[-14, 9, 3], [-10, 5, 2], [12, 11, 3], [16, 6, 2]]) for (let j = 0; j < h; j++) {
+      const ww = Math.round(w * (1 - j / h)) ; for (let i = -ww; i <= ww; i++) { ctx.fillStyle = i < 0 ? 'rgb(150,220,250)' : i === 0 ? 'rgb(80,150,220)' : 'rgb(40,80,160)'; ctx.fillRect(x + ox + i, y - 1 - j, 1, 1); }
+    }
+    // the prism
+    for (let j = 0; j < H; j++) { const w = shape(j); for (let i = -w; i <= w; i++) {
+      const facet = i < -w / 3 ? 0 : i > w / 3 ? 2 : 1;
+      const col = i === -w ? [210, 245, 255] : i === w ? [30, 60, 130] : facet === 0 ? [120, 190, 240] : facet === 1 ? [80, 150, 220] : [50, 100, 190];
+      ctx.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${i === -w || i === w ? 0.95 : 0.55})`; ctx.fillRect(x + i, y - 1 - j, 1, 1);
+    } }
+    // the girl inside, tinted by the crystal
+    VERA.forEach((r, j) => [...r].forEach((ch, i) => { const k = VK[ch]; if (!k) return; ctx.fillStyle = `rgba(${k[0] * 0.6 | 0},${k[1] * 0.7 | 0},${Math.min(255, k[2] * 0.8 + 60) | 0},0.9)`; ctx.fillRect(x - 3 + i, y - 22 + j, 1, 1); }));
+    ctx.fillStyle = 'rgba(80,60,40,0.9)'; ctx.fillRect(x + 4, y - 14, 1, 3); ctx.fillRect(x + 3, y - 15, 3, 1); // the lantern
+  } else {
+    const f = 0.6 + 0.4 * Math.sin(t * 2.4);
+    ctx.fillStyle = `rgba(255,220,140,${0.7 * f})`; ctx.fillRect(x + 4, y - 12, 1, 2);
+    ctx.fillStyle = `rgba(255,250,220,${f})`; ctx.fillRect(x, y - 16, 1, 1);
+    ctx.fillStyle = `rgba(255,240,200,${0.3 * f})`; ctx.fillRect(x - 1, y - 17, 3, 3);
+    // glints running up the front edge
+    for (let k = 0; k < 3; k++) { const p = (t * 0.35 + k / 3) % 1, j = Math.floor(p * (H - 4)), w = shape(j); ctx.fillStyle = `rgba(230,250,255,${Math.sin(p * Math.PI) * 0.9})`; ctx.fillRect(x - w, y - 1 - j, 1, 2); }
+    // the sleep: slow motes drifting up off the crystal's crown
+    for (let k = 0; k < 3; k++) { const p = (t * 0.25 + k / 3) % 1; ctx.fillStyle = `rgba(170,220,255,${(1 - p) * 0.8})`; ctx.fillRect(x - 2 + k * 2 + Math.round(Math.sin(t + k) * 2), y - H - 2 - Math.round(p * 16), 1, 1); }
+  }
+}
+
+// The great lens at the top of the Lighthouse, in its lantern house: eight glass panes in an iron
+// frame, a copper dome with a vent ball, and inside the lens, a drum of glass rings (Fresnel prisms).
+// Dead: cold violet glass with one ember refusing to go out. Lit: golden, two beams turning.
+export function drawLens(ctx, x, y, lit, t, base) {
+  x = Math.round(x); y = Math.round(y);
+  const HW = 30, HH = 58, top = y - HH / 2, bot = y + HH / 2;
+  if (base) {
+    // the glass panes (faint), the iron posts and bars
+    for (let j = top; j <= bot; j++) for (let i = -HW; i <= HW; i++) {
+      const post = Math.abs(i) === HW || Math.abs(i) === 15 || i === 0 && false, bar = j === top || j === bot || j === y - 1;
+      if (post || bar) { ctx.fillStyle = i < 0 ? 'rgb(70,64,96)' : 'rgb(36,30,54)'; ctx.fillRect(x + i, j, 1, 1); }
+      else if ((i + j) % 9 === 0) { ctx.fillStyle = 'rgba(200,210,255,0.08)'; ctx.fillRect(x + i, j, 1, 1); }
+    }
+    // the dome: copper gone green, ribbed, a ball and a vane on top
+    for (let j = 0; j < 18; j++) {
+      const w = Math.round(Math.sqrt(1 - (j / 18) ** 2) * (HW + 3));
+      for (let i = -w; i <= w; i++) { const rib = (i + 40) % 8 === 0; ctx.fillStyle = rib ? 'rgb(30,60,60)' : i < -w / 3 ? 'rgb(90,160,140)' : i < w / 3 ? 'rgb(60,120,110)' : 'rgb(36,80,80)'; ctx.fillRect(x + i, top - 1 - j, 1, 1); }
+    }
+    ctx.fillStyle = 'rgb(36,30,54)'; ctx.fillRect(x - HW - 4, top - 1, HW * 2 + 9, 2);
+    for (let j = 0; j < 4; j++) for (let i = -2; i <= 2; i++) if (i * i + (j - 2) ** 2 <= 5) { ctx.fillStyle = i < 0 ? 'rgb(140,200,180)' : 'rgb(60,120,110)'; ctx.fillRect(x + i, top - 22 + j, 1, 1); }
+    ctx.fillStyle = 'rgb(50,44,70)'; ctx.fillRect(x, top - 30, 1, 8); ctx.fillRect(x - 4, top - 28, 9, 1);
+    // the lens drum: rings of glass, a brass collar top and bottom
+    for (let j = -24; j <= 24; j++) {
+      const w = Math.round(14 + Math.cos(j / 24 * 1.4) * 4);
+      for (let i = -w; i <= w; i++) {
+        const ring = (Math.abs(j) + 2) % 5 === 0, c = lit ? (ring ? [255, 220, 140] : i < -w / 2 ? [255, 240, 200] : [200, 150, 80]) : (ring ? [120, 110, 170] : i < -w / 2 ? [90, 90, 150] : [44, 40, 80]);
+        ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${lit ? 0.9 : 0.75})`; ctx.fillRect(x + i, y + j, 1, 1);
+      }
+    }
+    for (const j of [-25, 25]) { ctx.fillStyle = 'rgb(150,110,50)'; ctx.fillRect(x - 15, y + j, 31, 1); ctx.fillStyle = 'rgb(220,180,100)'; ctx.fillRect(x - 15, y + j - (j < 0 ? 1 : 0), 10, 1); }
+    // the pedestal down to the gallery
+    for (let j = 26; j < HH / 2; j++) { ctx.fillStyle = 'rgb(40,34,60)'; ctx.fillRect(x - 4, y + j, 9, 1); ctx.fillStyle = 'rgb(90,80,120)'; ctx.fillRect(x - 4, y + j, 2, 1); }
+  } else {
+    if (lit) {
+      // two beams turning, a hot core
+      for (const off of [0, Math.PI]) {
+        const a = t * 0.7 + off, cs = Math.cos(a);
+        const len = 140 * Math.abs(cs) + 30, dir = cs > 0 ? 1 : -1;
+        for (let s = 0; s < len; s++) { const w = 2 + s * 0.12; ctx.fillStyle = `rgba(255,226,150,${0.22 * (1 - s / len)})`; ctx.fillRect(Math.round(x + dir * (18 + s)), Math.round(y - w / 2), 1, Math.round(w)); }
+      }
+      const f = 0.85 + 0.15 * Math.sin(t * 9);
+      ctx.fillStyle = `rgba(255,250,220,${f})`; ctx.fillRect(x - 3, y - 4, 7, 8);
+      ctx.fillStyle = `rgba(255,220,140,${0.35 * f})`; ctx.fillRect(x - 10, y - 14, 21, 28);
+    } else {
+      const f = 0.5 + 0.5 * Math.sin(t * 2.2);
+      ctx.fillStyle = `rgba(255,170,220,${0.5 + f * 0.5})`; ctx.fillRect(x, y, 1, 1);
+      ctx.fillStyle = `rgba(200,120,255,${0.15 + f * 0.2})`; ctx.fillRect(x - 2, y - 2, 5, 5);
+      // glints sliding round the rings
+      for (let k = 0; k < 3; k++) { const j = Math.round(((t * 8 + k * 16) % 48) - 24); ctx.fillStyle = 'rgba(200,200,255,0.5)'; ctx.fillRect(x - 12, y + j, 1, 1); }
+    }
+  }
+}

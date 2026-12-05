@@ -11,6 +11,7 @@ const STATS = {
   spitter: { hp: 5, r: 5, sparks: 4 },
   moth: { hp: 1, r: 3, sparks: 1 },
   cog: { hp: 4, r: 5, sparks: 4 },
+  prism: { hp: 5, r: 5, sparks: 5 },
 };
 
 export function makeEnemy(kind, x, y) {
@@ -88,6 +89,25 @@ export function updateEnemy(e, dt, ctx) {
     const nx = e.x + e.vx * dt, ny = e.y + e.vy * dt;
     if (!solidAt(world, nx, e.y)) e.x = nx; else { e.vx *= -0.4; e.lunge = 0; }
     if (!solidAt(world, e.x, ny)) e.y = ny; else { e.vy *= -0.4; e.lunge = 0; }
+    contact(e, player);
+  } else if (e.kind === 'prism') {
+    // a floating crystal: drifts round its spot, rings (a tell: it glows and turns to the flame),
+    // then throws a fan of three crystal splinters
+    e.cd -= dt;
+    const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    if (e.tell > 0) {
+      e.tell -= dt;
+      if (e.tell <= 0) {
+        const a = Math.atan2(dy, dx);
+        for (const o of [-0.22, 0, 0.22]) { combat.spawnHostile(e.x, e.y, Math.cos(a + o) * 140, Math.sin(a + o) * 140, false); combat.shots[combat.shots.length - 1].crystal = true; }
+        e.cd = 2.6;
+      }
+    } else if (d < 110 && e.cd <= 0 && !player.dead && lineOfSight(world, e.x, e.y, player.x, player.y)) e.tell = 0.6;
+    const tx = e.hx + Math.sin(e.t * 0.8) * 10 - e.x, ty = e.hy + Math.sin(e.t * 1.7) * 6 - e.y;
+    e.vx += (tx * 1.5 - e.vx) * Math.min(1, dt * 3) + e.kx; e.vy += (ty * 1.5 - e.vy) * Math.min(1, dt * 3) + e.ky; e.kx = e.ky = 0;
+    const nx = e.x + e.vx * dt, ny = e.y + e.vy * dt;
+    if (!solidAt(world, nx, e.y)) e.x = nx; else e.vx *= -0.5;
+    if (!solidAt(world, e.x, ny)) e.y = ny; else e.vy *= -0.5;
     contact(e, player);
   } else if (e.kind === 'spitter') {
     e.cd -= dt;

@@ -6,6 +6,8 @@ import { fillHub } from './zones/hub.js';
 import { fillCatacombs } from './zones/catacombs.js';
 import { fillRoofs } from './zones/roofs.js';
 import { fillClock } from './zones/clock.js';
+import { fillCrystal } from './zones/crystal.js';
+import { fillLighthouse } from './zones/lighthouse.js';
 import { RESIDENTS, ECHOES } from './story.js';
 
 export const CELL_W = 36;
@@ -15,14 +17,14 @@ export const GROUND_TOP = 4;     // street surface row
 
 export const TILE = {
   AIR: 0, STONE: 1, DIRT: 2, BRICK: 3, WOOD: 4, ROOF_A: 5, ROOF_B: 6, ROOF_C: 7, COBBLE: 8,
-  WATER: 9, PLANK: 10, BONE: 11, SLATE: 12, COPPER: 13, THORN: 14, WEB: 15, VOID: 16, BRASS: 17, GHOST: 18,
+  WATER: 9, PLANK: 10, BONE: 11, SLATE: 12, COPPER: 13, THORN: 14, WEB: 15, VOID: 16, BRASS: 17, GHOST: 18, CRYSTAL: 19, MARBLE: 20,
 };
 export const WALL = {
-  NONE: 0, STONE: 1, DIRT: 2, PLANK: 3, BRICK: 4, PLASTER_A: 5, PLASTER_B: 6, PLASTER_C: 7, TIMBER: 8, CRYPT: 9, ATTIC: 10, GEAR: 11,
+  NONE: 0, STONE: 1, DIRT: 2, PLANK: 3, BRICK: 4, PLASTER_A: 5, PLASTER_B: 6, PLASTER_C: 7, TIMBER: 8, CRYPT: 9, ATTIC: 10, GEAR: 11, GEODE: 12, MARBLE: 13,
 };
 export const LANTERN_COLORS = ['amber', 'cyan', 'pink', 'lime'];
 
-export const isSolid = (t) => (t >= 1 && t <= 8) || (t >= 10 && t <= 18);
+export const isSolid = (t) => (t >= 1 && t <= 8) || (t >= 10 && t <= 20);
 // tiles the pink flame burns away
 export const isBurnable = (t) => t === 14 || t === 15;
 // gate tiles that carving must not remove: planks, thorns/webs, ghost walls, the sealed door
@@ -95,7 +97,7 @@ export class World {
     // zone fill
     for (const r of this.rooms) {
       const rng = makeRng(S * 131 + hashStr(r.id));
-      ({ hub: fillHub, catacombs: fillCatacombs, roofs: fillRoofs, clock: fillClock })[r.zone](this, r, rng);
+      ({ hub: fillHub, catacombs: fillCatacombs, roofs: fillRoofs, clock: fillClock, crystal: fillCrystal, lighthouse: fillLighthouse })[r.zone](this, r, rng);
     }
     // exits
     for (const r of this.rooms) for (const e of r.exits || []) if (!e.open) this._carveExit(r, this.byId[e.to], e.gate);
@@ -104,6 +106,8 @@ export class World {
       const rng = makeRng(S * 17 + hashStr(r.id));
       for (const p of r.exitPts) this._worm(r, p, r.anchor, rng);
     }
+    // flooded rooms fill with water up to their flood line after all the carving
+    for (const r of this.rooms) if (r.flood) for (let y = r.y0; y <= r.floodLine; y++) for (let x = r.x0; x <= r.x1; x++) if (this.get(x, y) === TILE.AIR) this.fg[this.idx(x, y)] = TILE.WATER;
     for (const r of this.rooms) this._content(r);
     this._residents();
     this.start = { x: this.npcs[0].x + 4, y: GROUND_TOP + 3 };
@@ -118,8 +122,8 @@ export class World {
   _carveExit(a, b, gate) {
     const rng = this.rng, tiles = [];
     const horiz = b.cx >= a.cx + a.w || a.cx >= b.cx + b.w;
-    const zoneWall = (r) => r.zone === 'hub' ? WALL.STONE : r.zone === 'roofs' ? WALL.ATTIC : r.zone === 'clock' ? WALL.GEAR : WALL.CRYPT;
-    const wallOf = (x, y) => y < 0 ? WALL.CRYPT : (a.zone === 'clock' || b.zone === 'clock') ? WALL.GEAR : (a.zone === 'roofs' || b.zone === 'roofs') ? WALL.ATTIC : zoneWall(a);
+    const zoneWall = (r) => r.zone === 'hub' ? WALL.STONE : r.zone === 'roofs' ? WALL.ATTIC : r.zone === 'clock' ? WALL.GEAR : r.zone === 'crystal' ? WALL.GEODE : r.zone === 'lighthouse' ? WALL.MARBLE : WALL.CRYPT;
+    const wallOf = (x, y) => y < 0 ? WALL.CRYPT : (a.zone === 'crystal' || b.zone === 'crystal') ? WALL.GEODE : (a.zone === 'lighthouse' || b.zone === 'lighthouse') ? WALL.MARBLE : (a.zone === 'clock' || b.zone === 'clock') ? WALL.GEAR : (a.zone === 'roofs' || b.zone === 'roofs') ? WALL.ATTIC : zoneWall(a);
     if (horiz) {
       const [L, R] = b.cx >= a.cx + a.w ? [a, b] : [b, a];
       const lo = Math.max(L.y0, R.y0) + 4, hi = Math.min(L.y1, R.y1) - 9;
@@ -195,7 +199,7 @@ export class World {
       const minY = r.water ? r.waterLine + 1 : r.y0 + 1;
       const fy = Math.max(minY, this.floorBelow(ax, r.anchor.y, minY));
       this.clear(ax - 2, fy, ax + 2, fy + 5);
-      const base = r.zone === 'roofs' ? TILE.COPPER : r.zone === 'clock' ? TILE.BRASS : TILE.STONE;
+      const base = r.zone === 'roofs' ? TILE.COPPER : r.zone === 'clock' ? TILE.BRASS : r.zone === 'lighthouse' ? TILE.MARBLE : r.zone === 'crystal' ? TILE.CRYSTAL : TILE.STONE;
       for (let x = ax - 2; x <= ax + 2; x++) if (!isSolid(this.get(x, fy - 1))) { this.fg[this.idx(x, fy - 1)] = base; }
       this.lanterns.push({ x: ax, y: fy + 2, color: 'amber', lit: false, mount: 'great', t: rng() * 10, great: true, id: c.great, locked: !!c.boss });
     }
@@ -210,7 +214,7 @@ export class World {
       while (placed < n && guard++ < 400) {
         const x = r.x0 + 2 + Math.floor(rng() * (r.x1 - r.x0 - 4)), y = r.y0 + 2 + Math.floor(rng() * (r.y1 - r.y0 - 4));
         const grounded = kind === 'crawler' || kind === 'spitter';
-        if (grounded ? !(isSolid(this.get(x, y - 1)) && this.open(x, y + 1, 1)) : !this.open(x, y, kind === 'moth' || kind === 'cog' ? 2 : 1)) continue;
+        if (grounded ? !(isSolid(this.get(x, y - 1)) && this.open(x, y + 1, 1)) : !this.open(x, y, kind === 'moth' || kind === 'cog' || kind === 'prism' ? 2 : 1)) continue;
         if (!grounded && this.windAt(x, y)) continue;
         if (r.water && y <= r.waterLine + 1) continue;
         if (Math.hypot(x - r.anchor.x, y - r.anchor.y) < 6 && c.great) continue;
@@ -268,9 +272,9 @@ export function hashStr(s) { let h = 2166136261; for (const ch of s) h = Math.im
 
 // surface decoration shared by the zones: grass, flowers, mushrooms, crystals, vines
 function decorate(w, r, rng) {
-  const cat = r.zone === 'catacombs';
+  const cat = r.zone === 'catacombs' || r.zone === 'crystal', cry = r.zone === 'crystal';
   if (r.zone === 'roofs') return decorateRoofs(w, r, rng);
-  if (r.zone === 'clock') return;
+  if (r.zone === 'clock' || r.zone === 'lighthouse') return;
   for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) {
     if (w.get(x, y) !== TILE.AIR) continue;
     const below = w.get(x, y - 1), above = w.get(x, y + 1);
@@ -282,7 +286,7 @@ function decorate(w, r, rng) {
       else if (q < 0.55) w.decor.push({ kind: 'tuft', x, y, v: rng() });
     }
     const side = w.get(x - 1, y) === TILE.STONE ? 0 : w.get(x + 1, y) === TILE.STONE ? 1 : -1;
-    if (side >= 0 && !isSolid(below) && rng() < (cat ? 0.06 : 0.03)) w.decor.push({ kind: 'crystal', x, y, v: rng(), side, hue: Math.floor(rng() * 3) });
+    if (side >= 0 && !isSolid(below) && rng() < (cry ? 0.2 : cat ? 0.06 : 0.03)) w.decor.push({ kind: 'crystal', x, y, v: rng(), side, hue: cry ? (rng() < 0.7 ? 0 : 1) : Math.floor(rng() * 3) });
     if ((above === TILE.STONE || above === TILE.DIRT || above === TILE.BONE) && rng() < 0.16) w.decor.push({ kind: 'vine', x, y, v: rng(), len: 2 + Math.floor(rng() * 5) });
   }
 }

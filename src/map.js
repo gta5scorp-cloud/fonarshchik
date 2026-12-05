@@ -108,23 +108,45 @@ export const ROOMS = [
   { id: 'clock-cuckoo', zone: 'clock', cx: 9, cy: 3, w: 1, h: 1, name: 'КУКУШКИН ПРОЛЁТ', pendulums: 2,
     content: { enemies: [['cog', 2], ['flyer', 1]] }, exits: [{ to: 'clock-dial' }] },
   { id: 'clock-dial', zone: 'clock', cx: 8, cy: 4, w: 2, h: 2, name: 'ЦИФЕРБЛАТ', arena: true,
-    content: { boss: 'keeper', great: 'dial' }, exits: [{ to: 'clock-echo', gate: 'ghost' }] },
+    content: { boss: 'keeper', great: 'dial' }, exits: [{ to: 'clock-echo', gate: 'ghost' }, { to: 'cr-mouth', gate: 'ghost' }] },
   { id: 'clock-echo', zone: 'clock', cx: 7, cy: 5, w: 1, h: 1, name: 'КОМНАТА ВЕРЫ',
     content: { items: [['shard', 'shard-echo']] } },
   { id: 'clock-vault', zone: 'clock', cx: 10, cy: 1, w: 1, h: 1, name: 'ЗАВОДНОЙ ТАЙНИК',
     content: { items: [['shard', 'shard-vault']] } },
+  // --- Кристальные пещеры: inside the mountain under the Lighthouse, crystals that sing and glow ---
+  { id: 'cr-mouth', zone: 'crystal', cx: 8, cy: 6, w: 1, h: 1, name: 'ГОРНЫЙ РАЗЛОМ',
+    content: { great: 'rift' }, exits: [{ to: 'cr-hall' }, { to: 'cr-garden' }] },
+  { id: 'cr-hall', zone: 'crystal', cx: 9, cy: 6, w: 1, h: 1, name: 'ПОЮЩИЕ КРИСТАЛЛЫ',
+    content: { enemies: [['prism', 2], ['flyer', 2]] }, exits: [{ to: 'cr-boss' }, { to: 'cr-geode', gate: 'flame' }] },
+  { id: 'cr-geode', zone: 'crystal', cx: 10, cy: 6, w: 1, h: 1, name: 'ЖЕОДА',
+    content: { items: [['shard', 'shard-geode']], enemies: [['prism', 1]] } },
+  { id: 'cr-garden', zone: 'crystal', cx: 7, cy: 6, w: 1, h: 1, name: 'КРИСТАЛЬНЫЙ САД',
+    content: { enemies: [['prism', 2], ['moth', 1]] }, exits: [{ to: 'cr-lake' }] },
+  { id: 'cr-boss', zone: 'crystal', cx: 9, cy: 7, w: 2, h: 2, name: 'ЛОГОВО ЗМЕЯ', arena: true,
+    content: { boss: 'serpent', great: 'scales' } },
+  { id: 'cr-lake', zone: 'crystal', cx: 7, cy: 7, w: 1, h: 2, name: 'ПОДЗЕМНОЕ ОЗЕРО', flood: true,
+    content: { enemies: [['flyer', 2]] }, exits: [{ to: 'cr-heart' }] },
+  { id: 'cr-heart', zone: 'crystal', cx: 8, cy: 8, w: 1, h: 1, name: 'СЕРДЦЕ ГОРЫ',
+    content: { great: 'heart' }, exits: [{ to: 'lh-stair' }] },
+  // --- Маяк: the white tower on the summit, and the gallery round its great lens ---
+  { id: 'lh-stair', zone: 'lighthouse', cx: 8, cy: 9, w: 1, h: 1, name: 'ЛЕСТНИЦА МАЯКА',
+    content: { enemies: [['prism', 1], ['moth', 2], ['cog', 1]] }, exits: [{ to: 'lh-lens' }] },
+  { id: 'lh-lens', zone: 'lighthouse', cx: 8, cy: 10, w: 2, h: 2, name: 'ЛИНЗА МАЯКА', arena: true,
+    content: { boss: 'shade', great: 'lens' } },
   // behind a ghost wall in the catacombs: a forgotten chapel
   { id: 'cat-chapel', zone: 'catacombs', cx: 4, cy: -1, w: 1, h: 1, name: 'ЗАБЫТАЯ ЧАСОВНЯ', mushrooms: true,
     content: { items: [['ember', 'ember-chapel']] } },
 ];
 
 // cells with no room: rock, except the open sky above the hub's roofs (VOID: empty but impassable)
-export const skyCell = (cx, cy) => cy >= 2 && cx <= 2;
+export const skyCell = (cx, cy) => (cy >= 2 && cx <= 2) || cy >= 10;
 
 export const START = { room: 'hub-street' };
-export const ZONE_NAMES = { hub: 'НИЖНИЙ ГОРОД', catacombs: 'КАТАКОМБЫ', roofs: 'КРЫШИ И МОСТЫ', clock: 'ЧАСОВАЯ БАШНЯ' };
+export const ZONE_NAMES = { hub: 'НИЖНИЙ ГОРОД', catacombs: 'КАТАКОМБЫ', roofs: 'КРЫШИ И МОСТЫ', clock: 'ЧАСОВАЯ БАШНЯ', crystal: 'КРИСТАЛЬНЫЕ ПЕЩЕРЫ', lighthouse: 'МАЯК' };
 export const BOSSES = {
   spider: { room: 'cat-boss', great: 'arena', ability: 'dash', title: 'ПАУЧИХА-ТЕНЬ', sub: 'ХОЗЯЙКА КАТАКОМБ' },
   raven: { room: 'roof-arena', great: 'roost', ability: 'pink', title: 'ВОРОН-ТЕНЬ', sub: 'ВЛАДЫКА КРЫШ' },
   keeper: { room: 'clock-dial', great: 'dial', ability: 'ghost', title: 'ХРАНИТЕЛЬ ЧАСОВ', sub: 'ОСТАНОВИВШИЙ ВРЕМЯ' },
+  serpent: { room: 'cr-boss', great: 'scales', ability: 'bubble', title: 'КРИСТАЛЬНЫЙ ЗМЕЙ', sub: 'СТРАЖ ГОРЫ' },
+  shade: { room: 'lh-lens', great: 'lens', ability: 'beacon', title: 'ТЕНЬ СМОТРИТЕЛЯ', sub: 'ГОРЕ ИГНАТА' },
 };

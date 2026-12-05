@@ -18,7 +18,13 @@ import { TILE } from './world.js';
 import { RESIDENTS, MEMORIES, memoryOf } from './story.js';
 import { drawText } from './font.js';
 import { Prologue, LAND } from './prologue.js';
+import { Ending, HOME } from './ending.js';
+import { drawVeraCrystal, drawLens } from './actors-art.js';
 const RES = Object.fromEntries(RESIDENTS.map(r => [r.id, r]));
+const FAMILY = {
+  ignat: { id: 'ignat', pal: [[150, 150, 160], [40, 50, 80], [230, 200, 120], [226, 186, 156]], home: ['СПАСИБО, ОГОНЁК.\nТЫ ВЕРНУЛ МНЕ ДОЧЬ.', 'Я ДУМАЛ, БЕЗ СВЕТА\nНЕ БУДЕТ БОЛИ...', 'А БЕЗ СВЕТА НЕ БЫЛО\nИ НАС САМИХ.'] },
+  vera: { id: 'vera', pal: [[250, 190, 90], [200, 80, 90], [255, 240, 210], [244, 200, 170]], home: ['ТЫ ГОРИШЬ, КАК МОЙ\nФОНАРИК! ПРИВЕТ!', 'ПАПА ГОВОРИТ, ТЫ -\nПОСЛЕДНИЙ ЛУЧ МАЯКА.', 'ЗНАЧИТ, ТЫ ВСЁ ВРЕМЯ\nМЕНЯ ПОМНИЛ.'] },
+};
 
 const SEED = 1;
 const screen = document.getElementById('screen');
@@ -57,7 +63,7 @@ let flashQueued = false, dashQueued = null, dashPid = null, dashPressT = -9;
 const cam = { x: 0, y: 0 };
 let mode = 'title', game = null, renderer = null, t = 0;
 let confirm = false, banner = null, toast = null, shopMsg = null, flash = 0, shake = 0, deathFade = 0;
-let canContinue = false, lastBurnSound = 0, memory = null, prologue = null;
+let canContinue = false, lastBurnSound = 0, memory = null, prologue = null, ending = null;
 const PINK = [255, 120, 190];
 
 function load(fresh) {
@@ -88,6 +94,16 @@ function endPrologue() {
   startPlay();
   game.say('intro'); mode = 'dialogue'; sound.play('talk');
   game.save();
+}
+
+// the Lighthouse burns again
+function startEnding() {
+  const g = game, ls = g.world.lanterns.filter(l => !l.great);
+  ending = new Ending({ time: g.stats.time, deaths: g.stats.deaths, lit: ls.filter(l => l.lit).length, lanterns: ls.length, woke: g.woke.size, residents: RESIDENTS.length, shards: g.shards });
+  mode = 'ending'; sound.bossMusic(false); sound.play('great'); flash = 1;
+}
+function endEnding() {
+  ending = null; startPlay(); game.save();
 }
 
 function startPlay() {
@@ -159,6 +175,7 @@ screen.addEventListener('pointerdown', (e) => {
   sound.unlock();
   const [bx, by] = toBuf(e);
   if (mode === 'prologue') { prologue.skip(); return; }
+  if (mode === 'ending') { if (ending.canLeave) endEnding(); else ending.skip(); return; }
   if (mode === 'map') { mapDrag = { x: bx, y: by, id: e.pointerId, moved: 0 }; return; }
   if (mode !== 'play') { act(ui.hit(bx, by, mode, view, { confirm })); return; }
   if (act(ui.hit(bx, by, mode, view))) return;
@@ -226,6 +243,9 @@ function handleEvents() {
         if (keeper && e.what === 'tell') { sound.play(e.name === 'chime' ? 'chime' : 'tell'); break; }
         if (keeper && e.what === 'attack' && e.name === 'chime') { sound.play('web'); shake = Math.max(shake, 0.2); break; }
         if (keeper && e.what === 'attack' && e.name === 'reverse') { sound.play('dash'); break; }
+        if (e.boss === 'serpent' && e.what === 'attack') { sound.play(e.name === 'lunge' ? 'dash' : 'web'); if (e.name !== 'lunge') shake = Math.max(shake, 0.2); break; }
+        if (e.boss === 'shade' && e.what === 'attack') { if (e.name === 'beam' || e.name === 'eclipse') { sound.wind(); shake = Math.max(shake, 0.3); } else sound.play('web'); break; }
+        if (e.boss === 'shade' && e.what === 'tell') { sound.play('echo'); break; }
         if (e.what === 'roar') { sound.play(raven ? 'caw' : keeper ? 'chime' : 'roar'); if (keeper) sound.play('roar'); sound.bossMusic(true); shake = 0.6; banner = { text: BOSSES[e.boss].title, sub: BOSSES[e.boss].sub, t: 0 }; }
         else if (e.what === 'slam') { sound.play('slam'); shake = 0.35; }
         else if (e.what === 'tell') sound.play(raven ? 'caw' : 'tell');
@@ -265,6 +285,7 @@ function handleEvents() {
       case 'flash': sound.play('great'); flash = 0.45; shake = Math.max(shake, 0.2);
         for (let a = 0; a < 40; a++) ps.emit('burst', e.x + Math.cos(a / 40 * 6.283) * 8, e.y + Math.sin(a / 40 * 6.283) * 8, 1, { c: [255, 240, 170], override: { vx: Math.cos(a / 40 * 6.283) * 160, vy: Math.sin(a / 40 * 6.283) * 160 } });
         break;
+      case 'ending': startEnding(); break;
       case 'hurt': sound.play('hurt'); shake = Math.max(shake, 0.25); break;
       case 'buy': break;
     }
@@ -313,6 +334,15 @@ function sceneState(playing) {
   const echoes = g.echoesShown().map(e => ({ x: e.x * TS + 4, y: -e.y * TS })).filter(o => onScr(o.x, o.y));
   for (const o of echoes) lights.push({ x: o.x, y: o.y - 8, rgb: [0.4, 0.6, 0.9], r: 20 });
   const ghostOn = g.player.abilities.has('ghost');
+  const vera = g.vera && !g.ended && onScr(g.vera.x * TS + 4, -g.vera.y * TS) ? { x: g.vera.x * TS + 4, y: -g.vera.y * TS } : null;
+  if (vera) lights.push({ x: vera.x, y: vera.y - 16, rgb: [0.35, 0.6, 0.95], r: 34 }, { x: vera.x, y: vera.y - 12, rgb: [0.9, 0.7, 0.4], r: 10 });
+  // the great lens at the Lighthouse's top
+  const LZ = g.world.lens, lensOn = LZ && onScr(LZ.x, LZ.y) ? { x: LZ.x, y: LZ.y, lit: !g.shade } : null;
+  if (lensOn) lights.push(lensOn.lit ? { x: LZ.x, y: LZ.y, rgb: [1, 0.8, 0.45], r: 90 } : { x: LZ.x, y: LZ.y, rgb: [0.35, 0.2, 0.5], r: 30 });
+  if (g.shade && g.shade.dark > 0) lights.push({ x: g.player.x, y: g.player.y, rgb: [0.2, 0.1, 0.25], r: 20, noGlow: true });
+  // after the ending: Vera and Ignat at the lamplighter's side in the square
+  const family = g.ended ? [{ R: FAMILY.ignat, x: nl.x - 16, y: nl.y + 4 }, { R: FAMILY.vera, x: nl.x - 8, y: nl.y + 4 }].filter(o => onScr(o.x, o.y)) : [];
+  for (const o of family) { const near = Math.hypot(o.x - g.player.x, o.y - 6 - g.player.y) < 26; if (near && !o.R._greet) o.R._greet = { t, i: ((o.R._gi = (o.R._gi || 0) + 1) - 1) % o.R.home.length }; if (!near && o.R._greet && t - o.R._greet.t > 3.5) o.R._greet = null; }
   const bosses = g.bosses.filter(b => b.alive && Math.abs(b.x - cam.x - view.w / 2) < view.w && Math.abs(b.y - cam.y - view.h / 2) < view.h);
   for (const b of bosses) lights.push(...bossLights(b));
   if (g.bundle) lights.push({ x: g.bundle.x, y: g.bundle.y, rgb: [0.8, 0.5, 0.2], r: 14 });
@@ -328,6 +358,9 @@ function sceneState(playing) {
       drawLamplighter(c, n, cm, tt, true);
       for (const o of sleepers) drawResident(c, o.R, o.x - cm.x, o.y - cm.y, tt, true);
       for (const o of homes) drawResident(c, o.R, o.x - cm.x, o.y - cm.y, tt, false);
+      for (const o of family) drawResident(c, o.R, o.x - cm.x, o.y - cm.y, tt, false);
+      if (vera) drawVeraCrystal(c, vera.x - cm.x, vera.y - cm.y, tt, true);
+      if (lensOn) drawLens(c, lensOn.x - cm.x, lensOn.y - cm.y, lensOn.lit, tt, true);
       for (const e of live) drawEnemyBase(c, e, cm, tt);
       for (const b of bosses) drawBossBase(c, b, cm, tt);
       for (const o of pends) drawPendulum(c, o.pd.x - cm.x, o.pd.y - cm.y, o.b.x - cm.x, o.b.y - cm.y, true, tt);
@@ -344,8 +377,14 @@ function sceneState(playing) {
       for (const o of sleepers) drawSleeperGlow(c, o.x - cm.x, o.y - cm.y, tt);
       for (const o of pends) drawPendulum(c, o.pd.x - cm.x, o.pd.y - cm.y, o.b.x - cm.x, o.b.y - cm.y, false, tt);
       for (const o of echoes) drawVeraEcho(c, o.x - cm.x, o.y - cm.y, tt);
+      if (vera) drawVeraCrystal(c, vera.x - cm.x, vera.y - cm.y, tt, false);
+      if (lensOn) drawLens(c, lensOn.x - cm.x, lensOn.y - cm.y, lensOn.lit, tt, false);
       ghostShimmer(c, cm, tt, ghostOn);
-      for (const o of homes) {
+      if (!hide && p.inWater && p.abilities.has('bubble')) { // the bubble of light round the flame under water
+        for (let k = 0; k < 28; k++) { const an = k / 28 * 6.283, rr = 7 + Math.sin(tt * 4 + k * 1.3) * 0.6; c.fillStyle = k % 7 === 2 ? 'rgba(255,250,230,0.9)' : 'rgba(255,220,150,0.45)'; c.fillRect(Math.round(p.x - cm.x + Math.cos(an) * rr), Math.round(p.y - cm.y + Math.sin(an) * rr), 1, 1); }
+        if (Math.random() < 0.15) renderer.ps.emit('ember', p.x, p.y - 6, 1, { c: [200, 230, 255] });
+      }
+      for (const o of [...homes, ...family]) {
         const gr = o.R._greet; if (!gr || tt - gr.t > 3.5) continue;
         const lines = o.R.home[gr.i].split('\n');
         lines.forEach((l, i) => drawText(c, l, Math.round(o.x - cm.x), Math.round(o.y - cm.y - 26 + i * 9 - (lines.length - 1) * 9), { color: [255, 240, 210], outline: [20, 8, 34], align: 'center' }));
@@ -419,6 +458,13 @@ function frame(now) {
       renderer.ps.emit('burst', p.x, p.y, 60, { c: [255, 220, 140] }); renderer.ps.emit('ember', p.x, p.y, 20, { c: [255, 200, 110] });
     }
     if (prologue.done) endPrologue();
+  } else if (mode === 'ending') {
+    ending.update(dt);
+    const p = game.player;
+    if (ending.t >= HOME && !ending.home) { ending.home = true; game._placeAt('square'); game.lastGreat = 'square'; game.combat.shots.length = 0; centerCam(true); }
+    if (!ending.home) centerCam(false, dt);
+    else { cam.x = p.x - view.w / 2; cam.y = p.y - view.h * 0.55 - ending.lift(); cam.lx = cam.ly = 0; clampCamera(cam, game.world, view); }
+    if (Math.random() < dt * 3) renderer.ps.emit('ember', p.x + (Math.random() - 0.5) * 120, p.y + 20, 2, { c: [255, 210, 130] });
   } else if (mode === 'title') {
     const p = game.player; // the flame idles in the square while the menu is open
     p.y += Math.sin(t * 1.6) * 0.15;
@@ -434,15 +480,23 @@ function frame(now) {
   sctx.imageSmoothingEnabled = false;
   sctx.setTransform(S, 0, 0, S, 0, 0);
   const alt = Math.max(0, -cam.y - 50 * TS) / (150 * TS);
-  renderer.drawBackground(sctx, cf, view, t, S, dt, alt, prologue ? prologue.progress() : game.progress());
+  renderer.drawBackground(sctx, cf, view, t, S, dt, alt, prologue ? prologue.progress() : ending ? ending.progress() : game.progress());
   sctx.setTransform(1, 0, 0, 1, 0, 0);
   sctx.drawImage(buf, -Math.round((cf.x - ci.x) * S), -Math.round((cf.y - ci.y) * S), buf.width * S, buf.height * S);
   uctx.clearRect(0, 0, view.w, view.h);
   if (flash > 0) { uctx.fillStyle = `rgba(255,240,200,${flash * 0.5})`; uctx.fillRect(0, 0, view.w, view.h); }
   if (deathFade > 0) { uctx.fillStyle = `rgba(8,3,20,${Math.min(1, deathFade * 1.3)})`; uctx.fillRect(0, 0, view.w, view.h); }
   if (mode === 'title') { uctx.fillStyle = 'rgba(8,3,20,0.35)'; uctx.fillRect(0, 0, view.w, view.h); }
+  // the shade's eclipse: everything sinks into the dark but a little ring round the flame
+  const sd = game.shade && game.shade.active ? game.shade.dark : 0;
+  if (sd > 0.01 && mode !== 'title') {
+    const px = game.player.x - cf.x, py = game.player.y - cf.y, gr = uctx.createRadialGradient(px, py, 18, px, py, 90);
+    gr.addColorStop(0, 'rgba(4,0,12,0)'); gr.addColorStop(1, `rgba(4,0,12,${sd})`);
+    uctx.fillStyle = gr; uctx.fillRect(0, 0, view.w, view.h);
+  }
   ui.draw(uctx, mode, view, t, uiState());
   if (prologue) prologue.draw(uctx, view, renderer.bg.lensScreen, { x: game.player.x - cf.x, y: game.player.y - cf.y }, t);
+  if (ending) ending.draw(uctx, view, t);
   sctx.drawImage(ubuf, 0, 0, view.w * S, view.h * S);
   requestAnimationFrame(frame);
 }
@@ -454,6 +508,7 @@ else if (params.has('play') || params.has('room')) {
   if (params.has('dash')) game.player.abilities.add('dash');
   if (params.has('pink')) { game.player.abilities.add('pink'); game.combat.pink = true; }
   if (params.has('ghost')) game.player.abilities.add('ghost');
+  if (params.has('bubble')) game.player.abilities.add('bubble');
   if (params.has('room')) { const r = game.world.byId[params.get('room')]; game.player.x = r.anchor.x * TS + 4; game.player.y = -(r.anchor.y + 1) * TS + 4; centerCam(true); }
   if (params.has('met')) game.met = true;
   startPlay();
