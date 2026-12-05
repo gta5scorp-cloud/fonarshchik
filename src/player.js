@@ -25,6 +25,7 @@ export class Player {
     this.onBreak = null;       // (tx, ty) when a plank breaks
     this.onHurt = null; this.onShield = null;
     this.shield = 0; this.shieldT = 0; this.dodged = false;
+    this.phoenix = false; this.onPhoenix = null; // Феникс: one deadly blow per rest leaves a single flame
   }
 
   get dead() { return this.hp <= 0; }
@@ -45,6 +46,7 @@ export class Player {
     if (this.inv > 0) return false;
     this.shieldT = 0;
     if (this.shield > 0) { this.shield = 0; this.inv = 0.8; if (this.onShield) this.onShield(false); return false; } // the ring of light takes it
+    if (this.phoenix && this.hp - n <= 0) { this.phoenix = false; this.hp = 1; this.inv = 2; if (this.onPhoenix) this.onPhoenix(); return false; }
     this.hp = Math.max(0, this.hp - n);
     this.inv = INV_TIME;
     if (this.onHurt) this.onHurt(n);

@@ -2,7 +2,8 @@
 import { isSolid } from './world.js';
 import { tileOf } from './player.js';
 
-const SHOT_SPEED = 220, SHOT_LIFE = 1.2, GRAV = 160, MAGNET = 24, GRAB = 6;
+const SHOT_SPEED = 220, SHOT_LIFE = 1.2, GRAV = 160, GRAB = 6;
+export const CRIT = 0.1; // chance a spark strikes true for double damage
 
 export function lineOfSight(world, ax, ay, bx, by) {
   const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / 3);
@@ -20,17 +21,18 @@ export class Combat {
     this.pink = false; // the pink flame: sparks set shadows alight (damage over time)
     this.onHit = null; this.onKill = null; this.onFire = null; this.onPickup = null; this.onBurn = null; this.onBlock = null;
     this.frame = []; this.reflected = 0; this.hot = false; this.split = false; // read by fight.js each frame
+    this.magnet = 24; this.mult = 1; this.critChance = CRIT; // drop pull radius, spark multiplier (combo), crit chance
   }
 
   spawnHostile(x, y, vx, vy, gravity = true) { this.shots.push({ x, y, vx, vy, t: 0, hostile: true, g: gravity }); }
 
   drop(e) {
-    const n = (e.sparks ?? 3) + Math.floor(this.rng() * 4);
+    const n = Math.round(((e.sparks ?? 3) + Math.floor(this.rng() * 4)) * (e.prop ? 1 : this.mult));
     for (let i = 0; i < n; i++) {
       const a = this.rng() * 6.28, s = 30 + this.rng() * 40;
       this.pickups.push({ kind: 'spark', x: e.x, y: e.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 20, t: 0 });
     }
-    if (this.rng() < 0.2) this.pickups.push({ kind: 'heal', x: e.x, y: e.y, vx: 0, vy: -30, t: 0 });
+    if (!e.prop && this.rng() < 0.2) this.pickups.push({ kind: 'heal', x: e.x, y: e.y, vx: 0, vy: -30, t: 0 });
   }
 
   _killCheck(e) {
@@ -59,12 +61,14 @@ export class Combat {
     // auto-fire at the nearest visible enemy in range
     this.cd -= dt;
     if (this.fireRate > 0 && this.cd <= 0 && !player.dead) {
-      let best = null, bd = this.range;
+      let best = null, bd = this.range, prop = null, pd = this.range;
       for (const e of enemies) {
         if (!e.alive || e.hidden) continue;
         const d = Math.hypot(e.x - player.x, e.y - player.y) - (e.r || 4);
+        if (e.prop) { if (d < pd && lineOfSight(world, player.x, player.y, e.x, e.y)) { pd = d; prop = e; } continue; }
         if (d < bd && lineOfSight(world, player.x, player.y, e.x, e.y)) { bd = d; best = e; }
       }
+      best = best || prop; // urns only when no shadow is near
       if (best) {
         const dx = best.x - player.x, dy = best.y - player.y, d = Math.hypot(dx, dy) || 1;
         this.shots.push({ x: player.x, y: player.y, vx: dx / d * SHOT_SPEED, vy: dy / d * SHOT_SPEED, t: 0, hostile: false, pink: this.pink, hot: this.hot });
@@ -93,12 +97,13 @@ export class Combat {
             if (!e.alive || e.hidden) continue;
             if (Math.hypot(e.x - s.x, e.y - s.y) < (e.r || 4) + 1) {
               if (e.guard && s.vx * (e.face || 1) < 0 && !s.reflect) { dead = true; if (this.onBlock) this.onBlock(e, s); break; } // the shield takes it
-              const dmg = s.reflect ? 3 : (s.child ? 1 : this.damage) * (s.hot ? 2 : 1);
+              const crit = !s.reflect && !e.prop && this.rng() < this.critChance;
+              const dmg = (s.reflect ? 3 : (s.child ? 1 : this.damage) * (s.hot ? 2 : 1)) * (crit ? 2 : 1);
               if (e.onHit) e.onHit(dmg, s); else { e.hp -= dmg; e.flash = 0.1; e.kx = s.vx / SHOT_SPEED * 40; e.ky = s.vy / SHOT_SPEED * 40; }
-              this.frame.push({ e, s });
+              this.frame.push({ e, s, dmg, crit });
               if (this.split && !s.child && !s.reflect) this._split(e, s, enemies);
               if (s.pink) e.burn = 2.4;
-              if (this.onHit) this.onHit(e, s);
+              if (this.onHit) this.onHit(e, s, dmg, crit);
               this._killCheck(e);
               dead = true; break;
             }
@@ -123,13 +128,13 @@ export class Combat {
       const k = this.pickups[i];
       k.t += dt;
       const dx = player.x - k.x, dy = player.y - k.y, d = Math.hypot(dx, dy);
-      if (d < MAGNET && k.t > 0.25 && !player.dead) { k.vx += dx / (d || 1) * 600 * dt; k.vy += dy / (d || 1) * 600 * dt; k.vx *= 0.9; k.vy *= 0.9; }
+      if (d < this.magnet && k.t > 0.25 && !player.dead) { k.vx += dx / (d || 1) * 600 * dt; k.vy += dy / (d || 1) * 600 * dt; k.vx *= 0.9; k.vy *= 0.9; }
       else { k.vx *= Math.pow(0.05, dt); k.vy *= Math.pow(0.05, dt); }
       const nx = k.x + k.vx * dt, ny = k.y + k.vy * dt;
       const [tx, ty] = tileOf(nx, ny);
       if (!isSolid(world.get(tx, ty))) { k.x = nx; k.y = ny; } else { k.vx *= -0.3; k.vy *= -0.3; }
       if (d < GRAB && k.t > 0.25) {
-        if (k.kind === 'spark') player.sparks += 1; else player.heal(1);
+        if (k.kind === 'spark') { player.sparks += 1; this.got = (this.got || 0) + 1; } else player.heal(1);
         if (this.onPickup) this.onPickup(k);
         this.pickups.splice(i, 1);
       } else if (k.t > 30) this.pickups.splice(i, 1);

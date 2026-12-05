@@ -11,9 +11,23 @@
 export const HEAT_HIT = 0.045, HEAT_KILL = 0.1, HEAT_DODGE = 0.2;
 export const RAM_DMG = 2, NOVA_R = 100, NOVA_DMG = 8, STUN_T = 2.6, POISE = 14;
 export const SLOW_T = 0.5, SLOW_K = 0.35;
+export const COMBO_T = 3.5; // s without a hit before the combo fades
+// the combo multiplies the sparks shadows drop: x2 from 10 hits, x3 from 25
+export const comboMult = (n) => n >= 25 ? 3 : n >= 10 ? 2 : 1;
+
+export function addCombo(g, n = 1) {
+  const was = comboMult(g.combo);
+  g.combo += n; g.comboT = 0;
+  if (g.combo > (g.stats.maxCombo || 0)) g.stats.maxCombo = g.combo;
+  const m = comboMult(g.combo);
+  if (m > was) g.events.push({ type: 'combo', mult: m, x: g.player.x, y: g.player.y });
+  g.combat.mult = m;
+}
+export function breakCombo(g) { if (g.combo >= 10) g.events.push({ type: 'comboLost', n: g.combo }); g.combo = 0; g.comboT = 0; g.combat.mult = 1; }
 
 export function addHeat(g, n) {
   const was = g.heat >= 1;
+  if (g.player.abilities.has('coal')) n *= 1.3; // Тлеющее сердце: heat builds faster
   g.heat = Math.min(1, g.heat + n); g.heatIdle = 0;
   if (!was && g.heat >= 1) {
     g.events.push({ type: 'heatFull' });
@@ -25,7 +39,7 @@ export function addPoise(g, b, n) {
   if (!b || !b.alive || !b.active || b.stun > 0) return;
   b.poise = (b.poise || 0) + n; b.poiseT = 0;
   if (b.poise < (b.poiseMax || POISE)) return;
-  b.poise = 0; b.stun = STUN_T;
+  b.poise = 0; b.stun = STUN_T; g.stats.stuns = (g.stats.stuns || 0) + 1;
   // a broken boss drops what it was doing
   if ('beam' in b) b.beam = null;
   if (Array.isArray(b.hands)) b.hands = [];
@@ -47,24 +61,29 @@ export function fightUpdate(g, dt, live) {
   g.dodgeCd = Math.max(0, (g.dodgeCd || 0) - dt);
   // heat: what the sparks did this frame
   for (const h of c.frame) {
+    if (h.e.prop) { if (h.kill) g.stats.urns = (g.stats.urns || 0) + 1; continue; } // urns give no heat, no combo
     const boss = g.bosses.includes(h.e);
+    addCombo(g);
+    if (h.kill) { g.stats.kills = (g.stats.kills || 0) + 1; if (h.e.elite) { g.stats.elites = (g.stats.elites || 0) + 1; g.events.push({ type: 'elite', x: h.e.x, y: h.e.y }); } }
     addHeat(g, h.kill ? HEAT_KILL : HEAT_HIT * (boss ? 0.7 : 1));
     if (boss && h.s && h.s.reflect) addPoise(g, h.e, 3);
   }
   c.frame.length = 0;
   g.heatIdle = (g.heatIdle || 0) + dt;
-  if (g.heatIdle > 3.5 && g.heat > 0) g.heat = Math.max(0, g.heat - dt * 0.12);
+  if (g.heatIdle > 3.5 && g.heat > 0) g.heat = Math.max(0, g.heat - dt * (p.abilities.has('coal') ? 0.04 : 0.12));
+  g.comboT += dt; if (g.combo && g.comboT > COMBO_T) breakCombo(g);
   c.hot = g.heat >= 1;
   // a dash through an attack
   if (p.dodged) {
     p.dodged = false;
     if (g.dodgeCd <= 0) {
-      g.slowT = SLOW_T; g.dodgeCd = 0.9; p.dashCd = 0; addHeat(g, HEAT_DODGE);
+      g.slowT = SLOW_T; g.dodgeCd = 0.9; p.dashCd = 0; addHeat(g, HEAT_DODGE); addCombo(g, 2);
+      g.stats.dodges = (g.stats.dodges || 0) + 1;
       g.events.push({ type: 'dodge', x: p.x, y: p.y });
       if (!g.seen.has('dodgeHint')) { g.seen.add('dodgeHint'); g.say('dodgeHint'); }
     }
   }
-  if (c.reflected) { g.events.push({ type: 'reflect', x: p.x, y: p.y, n: c.reflected }); c.reflected = 0; }
+  if (c.reflected) { g.stats.reflects = (g.stats.reflects || 0) + c.reflected; g.events.push({ type: 'reflect', x: p.x, y: p.y, n: c.reflected }); c.reflected = 0; }
   // ram
   if (p.dashing) {
     const dmg = RAM_DMG + (p.abilities.has('blaze') ? 1 : 0);
@@ -75,12 +94,13 @@ export function fightUpdate(g, dt, live) {
       const boss = g.bosses.includes(e);
       if (boss) { e.onHit(dmg); addPoise(g, e, 4); }
       else {
+        if (e.prop) { e.hp = 0; c._killCheck(e); continue; } // an urn just breaks
         if (e.guard) { e.guard = false; e.stagger = 1.4; } // a shield-bearer's shield shatters
         else e.hp -= dmg;
         e.flash = 0.15; e.kx = p.dx * 140; e.ky = p.dy * 140; e.stagger = Math.max(e.stagger || 0, 0.5);
         c._killCheck(e);
       }
-      addHeat(g, HEAT_HIT * 2);
+      addHeat(g, HEAT_HIT * 2); addCombo(g);
       g.events.push({ type: 'ram', x: e.x, y: e.y, boss });
       if (!g.seen.has('ramHint') && !boss) { g.seen.add('ramHint'); g.say('ramHint'); }
     }
@@ -93,7 +113,7 @@ export function fightUpdate(g, dt, live) {
   for (const f of g.trail) f.t -= dt;
   g.trail = g.trail.filter(f => f.t > 0);
   if (g.trail.length) for (const e of live) {
-    if (!e.alive) continue;
+    if (!e.alive || e.prop) continue;
     e.trailCd = Math.max(0, (e.trailCd || 0) - dt);
     if (e.trailCd > 0) continue;
     if (!g.trail.some(f => Math.hypot(f.x - e.x, f.y - e.y) < (e.r || 4) + 5)) continue;

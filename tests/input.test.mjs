@@ -17,7 +17,8 @@ test('dragging gives a direction scaled by distance, capped at 1', () => {
   assert.ok(Math.abs(j.vec.x - 0.5) < 1e-9); assert.equal(j.vec.y, 0);
   j.move(40, 300 - STICK_R * 3, 1);
   assert.ok(Math.abs(j.vec.y + 1) < 1e-9);
-  assert.ok(Math.hypot(j.knob.x - 40, j.knob.y - 300) <= STICK_R + 1e-9);
+  assert.ok(Math.hypot(j.knob.x - j.base.x, j.knob.y - j.base.y) <= STICK_R + 1e-9);
+  assert.ok(j.base.y < 300, 'the base trails a thumb that went far');
 });
 
 test('a tiny wobble near the centre is a dead zone', () => {

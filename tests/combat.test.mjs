@@ -18,7 +18,7 @@ const room = () => gridWorld([
 const sim = (s, fn, step = 1 / 60) => { for (let i = 0; i < Math.round(s / step); i++) fn(step); };
 
 test('auto-fire hits a flyer in range and kills it after 3 hits', () => {
-  const w = room(), c = new Combat(makeRng(1)), p = new Player(px(3, 3).x, px(3, 3).y);
+  const w = room(), c = new Combat(makeRng(1)); c.critChance = 0; const p = new Player(px(3, 3).x, px(3, 3).y);
   const e = makeEnemy('flyer', px(8, 3).x, px(8, 3).y); e.frozen = true; // keep it still for the test
   let hits = 0; const hp0 = e.hp;
   c.onHit = () => hits++;

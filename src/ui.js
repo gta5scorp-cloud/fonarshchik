@@ -1,12 +1,28 @@
 // Screens and HUD drawn in pixel style on the low-res buffer: title, HUD, map, dialogue, shop, pause.
 import { drawText, textWidth } from './font.js';
 import { ZONE_NAMES } from './map.js';
-import { SHOP } from './dialogue.js';
-import { pipSprite } from './actors-art.js';
+import { SHOP, TIPS } from './dialogue.js';
+import { pipSprite, drawLamplighter, drawResident, drawVeraEcho } from './actors-art.js';
+import { drawFirefly } from './sprites.js';
+import { TROPHIES } from './trophies.js';
+import { comboMult, COMBO_T } from './fight.js';
 import { MiniMap } from './minimap.js';
 import { MEMORIES, RESIDENTS, ECHOES, goal } from './story.js';
 import { drawVignette, VW, VH } from './vignette.js';
 import { ROWS } from './settings.js';
+const RES_BY_NAME = Object.fromEntries(RESIDENTS.map(r => [r.name, r]));
+// the speaker's little portrait in the corner of the dialogue box
+function portrait(ctx, who, x, y, t) {
+  panel(ctx, x, y, 24, 26, true);
+  ctx.save(); ctx.beginPath(); ctx.rect(x + 1, y + 1, 22, 24); ctx.clip();
+  ctx.fillStyle = 'rgb(30,14,44)'; ctx.fillRect(x + 1, y + 1, 22, 24);
+  const R = RES_BY_NAME[who];
+  if (who === 'ФОНАРЩИК ФОМА') drawLamplighter(ctx, { x: 0, y: 0 }, { x: -2 - (x + 6), y: -18 - (y + 5) }, t, true);
+  else if (who === 'ЭХО ВЕРЫ') drawVeraEcho(ctx, x + 12, y + 24, t);
+  else if (R) { ctx.save(); ctx.translate(x + 12, y + 24); ctx.scale(2, 2); drawResident(ctx, R, 0, 0, t, false); ctx.restore(); }
+  else { ctx.save(); ctx.translate(x + 12, y + 13); ctx.scale(2, 2); drawFirefly(ctx, 0, 0, t); ctx.restore(); }
+  ctx.restore();
+}
 
 const GOLD = [[255, 244, 190], [255, 160, 60]];
 const WHITE = [240, 236, 255];
@@ -148,8 +164,9 @@ export class UI {
     }
     if (mode === 'title') {
       if (inside(b.sound)) return 'sound';
-      if (s.confirm) return inside(R.yes) ? 'new-confirmed' : inside(R.no) ? 'confirm-cancel' : null;
+      if (s.confirm) return inside(R.yes) ? (s.confirm === 'plus' ? 'plus-confirmed' : 'new-confirmed') : inside(R.no) ? 'confirm-cancel' : null;
       if (inside(R.settings)) return 'settings';
+      if (inside(R.ngp)) return 'new-plus';
       if (inside(R.cont)) return 'continue';
       if (inside(R.newg)) return 'new';
       return null;
@@ -158,10 +175,12 @@ export class UI {
       if (inside(b.sound)) return 'sound';
       if (inside(R.menu)) return 'menu';
       if (inside(R.journal)) return 'journal';
+      if (inside(R.trophies)) return 'trophies';
       if (inside(R.settings)) return 'settings';
       return 'resume';
     }
     if (mode === 'memory') return 'mem-next';
+    if (mode === 'trophies') return inside(R.back) ? 'paused' : null;
     if (mode === 'settings') {
       for (const k of Object.keys(R)) if (k.startsWith('set-') && inside(R[k])) return k;
       return inside(R.back) ? 'settings-back' : null;
@@ -201,7 +220,8 @@ export class UI {
       const gl = goal(g);
       drawText(ctx, 'ЦЕЛЬ', cx, y + 54, { color: GOLD, outline: OUT, align: 'center' });
       gl.forEach((l, i) => drawText(ctx, l, cx, y + 66 + i * 10, { color: DIM, outline: OUT, align: 'center' }));
-      this.rects.journal = button(ctx, 'ДНЕВНИК', cx, y + 96, 1, true);
+      this.rects.journal = button(ctx, 'ДНЕВНИК', cx - 44, y + 96, 1, true);
+      this.rects.trophies = button(ctx, 'ТРОФЕИ ' + (s.trophies ? s.trophies.got.size : 0) + '/' + TROPHIES.length, cx + 40, y + 96, 1, true);
       this.rects.settings = button(ctx, 'НАСТРОЙКИ', cx, y + 124);
       this.rects.menu = button(ctx, 'В МЕНЮ', cx, y + 152);
       this.progressTable(ctx, view, g, cx, y + 176, bot);
@@ -212,6 +232,41 @@ export class UI {
     if (mode === 'shop') this.shop(ctx, view, t, s, g, cx);
     if (mode === 'memory') this.memory(ctx, view, t, s.memory, top, bot, cx);
     if (mode === 'journal') this.journal(ctx, view, t, g, top, bot, cx);
+    if (mode === 'trophies') this.trophyScreen(ctx, view, t, s, top, bot, cx);
+    // a trophy just earned slides in at the top
+    const tq = s.trophyToast;
+    if (tq && tq.t < 3.2) {
+      const k = Math.min(1, tq.t / 0.25, (3.2 - tq.t) / 0.3), w = Math.max(textWidth(tq.T.name), textWidth(tq.T.desc)) + 34, y = top + 26 - Math.round((1 - k) * 30);
+      panel(ctx, cx - w / 2, y, w, 26, true);
+      this.cup(ctx, Math.round(cx - w / 2) + 6, y + 6, true, t);
+      drawText(ctx, tq.T.name, Math.round(cx - w / 2) + 24, y + 5, { color: GOLD, align: 'left' });
+      drawText(ctx, tq.T.desc, Math.round(cx - w / 2) + 24, y + 15, { color: DIM, align: 'left' });
+    }
+  }
+
+  // a little golden cup
+  cup(ctx, x, y, got, t) {
+    const a = got ? ['rgb(255,220,110)', 'rgb(200,130,40)', 'rgb(255,250,210)'] : ['rgb(70,56,90)', 'rgb(50,40,66)', 'rgb(90,76,110)'];
+    ctx.fillStyle = a[0]; ctx.fillRect(x + 2, y, 9, 5); ctx.fillRect(x + 3, y + 5, 7, 2); ctx.fillRect(x + 5, y + 7, 3, 3); ctx.fillRect(x + 3, y + 10, 7, 2);
+    ctx.fillStyle = a[1]; ctx.fillRect(x, y + 1, 2, 3); ctx.fillRect(x + 11, y + 1, 2, 3); ctx.fillRect(x + 8, y + 1, 2, 5);
+    ctx.fillStyle = a[2]; ctx.fillRect(x + 3, y + 1, 1, 3); if (got && Math.floor(t * 3) % 4 === 0) ctx.fillRect(x + 6, y + 1, 1, 1);
+  }
+
+  trophyScreen(ctx, view, t, s, top, bot, cx) {
+    ctx.fillStyle = 'rgba(8,4,20,0.95)'; ctx.fillRect(0, 0, view.w, view.h);
+    const got = s.trophies ? s.trophies.got : new Set();
+    let y = top + 12;
+    drawText(ctx, 'ТРОФЕИ', cx, y, { scale: 2, color: GOLD, outline: OUT, align: 'center' }); y += 18;
+    drawText(ctx, got.size + ' ИЗ ' + TROPHIES.length, cx, y, { color: DIM, align: 'center' }); y += 14;
+    const rowH = Math.max(15, Math.min(19, Math.floor((bot - 40 - y) / TROPHIES.length))), w = Math.min(view.w - 12, 250), x = cx - w / 2;
+    for (const T of TROPHIES) {
+      const ok = got.has(T.id);
+      this.cup(ctx, x + 2, y + 1, ok, t);
+      drawText(ctx, ok ? T.name : '? ? ?', x + 20, y, { color: ok ? [255, 230, 150] : [110, 95, 140], align: 'left' });
+      drawText(ctx, T.desc, x + 20, y + 7 + (rowH > 16 ? 1 : 0), { color: ok ? DIM : [80, 70, 104], align: 'left', scale: 1 });
+      y += rowH;
+    }
+    this.rects.back = button(ctx, 'НАЗАД', cx, bot - 28);
   }
 
   // how far the journey has gone: a total, then a line per district the flame has reached
@@ -276,7 +331,7 @@ export class UI {
     let y = Math.floor(bot - view.h * 0.3);
     if (s.confirm) {
       const w = 200; panel(ctx, cx - w / 2, y - 12, w, 64);
-      drawText(ctx, 'ТОЧНО? ПРОГРЕСС ПРОПАДЁТ', cx, y - 2, { color: RED, align: 'center' });
+      drawText(ctx, s.confirm === 'plus' ? 'МИР НАЧНЁТСЯ ЗАНОВО' : 'ТОЧНО? ПРОГРЕСС ПРОПАДЁТ', cx, y - 2, { color: s.confirm === 'plus' ? GOLD : RED, align: 'center' });
       this.rects.yes = button(ctx, 'ДА', cx - 40, y + 18);
       this.rects.no = button(ctx, 'НЕТ', cx + 40, y + 18, 1, true);
       return;
@@ -284,6 +339,7 @@ export class UI {
     if (s.canContinue) { this.rects.cont = button(ctx, 'ПРОДОЛЖИТЬ', cx, y, 2, true); y += 34; }
     this.rects.newg = button(ctx, 'НОВАЯ ИГРА', cx, y, s.canContinue ? 1 : 2, !s.canContinue);
     this.rects.settings = button(ctx, 'НАСТРОЙКИ', cx, y + (s.canContinue ? 26 : 34));
+    if (s.canPlus) this.rects.ngp = button(ctx, 'НОВАЯ ИГРА+', cx, y + 52, 1, true);
     if (Math.sin(t * 3) > -0.5) drawText(ctx, 'ДЖОЙСТИК - ГДЕ УДОБНО ПАЛЬЦУ', cx, bot - 22, { color: DIM, outline: OUT, align: 'center' });
   }
 
@@ -304,8 +360,24 @@ export class UI {
     if (g.shards % 4) { // partial shard progress, as small gems
       for (let i = 0; i < 4; i++) { ctx.fillStyle = i < g.shards % 4 ? 'rgb(255,140,60)' : 'rgb(60,34,70)'; ctx.fillRect(HW + 12 + i * 4, hy + 12, 3, 2); }
     }
+    // the spark counter counts up (or down) to the real number, and swells as it changes
+    const dt = Math.min(0.1, Math.max(0, t - (this._lt ?? t))); this._lt = t;
+    if (this._sp == null || Math.abs(this._sp - p.sparks) > 400) this._sp = p.sparks;
+    const diff = p.sparks - this._sp;
+    if (diff) { this._sp += Math.sign(diff) * Math.max(1, Math.min(Math.abs(diff), Math.round(Math.abs(diff) * dt * 6))); this._bump = 0.15; }
+    this._bump = Math.max(0, (this._bump || 0) - dt);
     sparkIcon(ctx, 7, hy + 16, t);
-    drawText(ctx, String(p.sparks), 15, hy + 15, { color: GOLD, outline: OUT, align: 'left' });
+    drawText(ctx, String(Math.round(this._sp)), 15, hy + 15 - (this._bump > 0.08 ? 1 : 0), { color: this._bump > 0 ? [255, 255, 230] : GOLD, outline: OUT, align: 'left' });
+    if (g.ng) drawText(ctx, 'НИ+' + g.ng, view.w - 54 - BTN, hy + 4, { color: [255, 120, 120], outline: OUT, align: 'right' });
+    // the combo: hits in a row without a wound, and what it multiplies
+    if (g.combo >= 3) {
+      const m = comboMult(g.combo), fade = Math.max(0, 1 - g.comboT / COMBO_T);
+      const col = m >= 3 ? [255, 120, 200] : m >= 2 ? [255, 210, 110] : [220, 200, 255];
+      const pulse = g.comboT < 0.1 ? 1 : 0;
+      drawText(ctx, 'КОМБО ' + g.combo + (m > 1 ? '  ИСКРЫ Х' + m : ''), 7, hy + 26 - pulse, { color: col, outline: OUT, align: 'left' });
+      ctx.fillStyle = 'rgba(30,12,36,0.8)'; ctx.fillRect(7, hy + 34, 40, 2);
+      ctx.fillStyle = `rgb(${col.join(',')})`; ctx.fillRect(7, hy + 34, Math.round(40 * fade), 2);
+    }
     const b = this.buttons(view);
     for (const k of ['map', 'pause']) { const [x, y] = b[k]; panel(ctx, x, y, BTN, BTN); wrapIcon(ctx, x, y, k); }
     // zone / room banner
@@ -326,8 +398,14 @@ export class UI {
       ctx.fillStyle = 'rgb(20,8,30)'; ctx.fillRect(x - 1, y - 1, w + 2, 6);
       ctx.fillStyle = 'rgb(60,20,60)'; ctx.fillRect(x, y, w, 4);
       const f = Math.round(w * boss.hp / boss.maxHp), stun = boss.stun > 0;
+      // a pale strip lags behind the health, so each big blow shows how much it took
+      if (boss._chip == null || boss._chip < boss.hp) { boss._chip = boss.hp; boss._chipT = 0; }
+      if (boss._chip > boss.hp) { boss._chipT = (boss._chipT || 0) + dt; if (boss._chipT > 0.5) boss._chip = Math.max(boss.hp, boss._chip - boss.maxHp * 0.4 * dt); } else boss._chipT = 0;
+      ctx.fillStyle = 'rgb(255,235,240)'; ctx.fillRect(x, y, Math.round(w * boss._chip / boss.maxHp), 4);
       ctx.fillStyle = stun ? 'rgb(255,220,110)' : 'rgb(220,60,170)'; ctx.fillRect(x, y, f, 4);
       ctx.fillStyle = stun ? 'rgb(255,250,210)' : 'rgb(255,170,230)'; ctx.fillRect(x, y, f, 1);
+      // where the next phases begin
+      for (const m of boss.id === 'serpent' ? [0.6, 0.3] : [2 / 3, 1 / 3]) { const mx = Math.round(x + w * m); ctx.fillStyle = boss.hp > boss.maxHp * m ? 'rgb(255,250,255)' : 'rgb(110,60,110)'; ctx.fillRect(mx, y - 2, 1, 8); }
       // poise: how close the boss is to breaking
       const pz = stun ? boss.stun / 2.6 : Math.min(1, (boss.poise || 0) / (boss.poiseMax || 14));
       if (pz > 0) { ctx.fillStyle = stun ? 'rgb(255,240,150)' : 'rgb(255,200,90)'; ctx.fillRect(x, y + 5, Math.round(w * pz), 1); }
@@ -339,11 +417,18 @@ export class UI {
     if (!d) return;
     const w = Math.min(view.w - 12, 250), h = 46, x = cx - w / 2, y = bot - h - 8;
     panel(ctx, x, y, w, h, true);
-    const who = d.who || SPEAKER[d.key];
-    if (who) { const ww = textWidth(who) + 10; panel(ctx, x + 6, y - 8, ww, 13); drawText(ctx, who, x + 11, y - 5, { color: GOLD, align: 'left' }); }
-    const lines = d.lines[d.i].split('\n');
-    lines.forEach((l, i) => drawText(ctx, l, cx, y + 12 + i * 11, { color: WHITE, align: 'center' }));
-    if (Math.sin(t * 6) > 0) { // "tap to continue" chevron
+    const who = d.who || SPEAKER[d.key] || 'ГОЛОС ФОНАРЯ';
+    portrait(ctx, who, x + 4, y - 18, t);
+    { const ww = textWidth(who) + 10; panel(ctx, x + 30, y - 8, ww, 13); drawText(ctx, who, x + 35, y - 5, { color: GOLD, align: 'left' }); }
+    // the page types itself out, letter by letter
+    const lines = d.lines[d.i].split('\n'), n = d.shown == null ? 1e9 : Math.floor(d.shown);
+    let left = n;
+    lines.forEach((l, i) => {
+      const part = l.slice(0, Math.max(0, left)); left -= l.length;
+      const lx = Math.round(cx - textWidth(l) / 2 + 12);
+      if (part) drawText(ctx, part, lx, y + 12 + i * 11, { color: WHITE, align: 'left' });
+    });
+    if (left >= 0 && Math.sin(t * 6) > 0) { // "tap to continue" chevron
       ctx.fillStyle = 'rgb(255,210,120)';
       const ax = x + w - 10, ay = y + h - 8;
       ctx.fillRect(ax - 2, ay, 5, 1); ctx.fillRect(ax - 1, ay + 1, 3, 1); ctx.fillRect(ax, ay + 2, 1, 1);
@@ -352,7 +437,7 @@ export class UI {
 
   shop(ctx, view, t, s, g, cx) {
     ctx.fillStyle = 'rgba(8,3,20,0.5)'; ctx.fillRect(0, 0, view.w, view.h);
-    const RH = view.h < 360 ? 24 : 28, w = Math.min(view.w - 16, 236), h = 80 + SHOP.length * RH, x = cx - w / 2, y = Math.max(4, Math.floor(view.h * 0.5 - h / 2));
+    const RH = view.h < 460 ? 22 : 26, w = Math.min(view.w - 16, 236), h = 104 + SHOP.length * RH, x = cx - w / 2, y = Math.max(4, Math.floor(view.h * 0.5 - h / 2));
     panel(ctx, x, y, w, h, true);
     drawText(ctx, 'ЛАВКА ФОНАРЩИКА', cx, y + 8, { color: GOLD, align: 'center' });
     sparkIcon(ctx, cx - 14, y + 22, t);
@@ -372,6 +457,11 @@ export class UI {
       }
     });
     if (s.shopMsg && s.shopMsg.t < 1.5) drawText(ctx, s.shopMsg.text, cx, y + 38 + SHOP.length * RH - 4, { color: s.shopMsg.ok ? GOLD : RED, align: 'center' });
+    else { // the lamplighter's advice of the day
+      const tip = TIPS[(s.tipIdx || 0) % TIPS.length].split('\n');
+      drawText(ctx, 'СОВЕТ ФОМЫ:', cx, y + 38 + SHOP.length * RH, { color: [200, 150, 90], align: 'center' });
+      tip.forEach((l, i) => drawText(ctx, l, cx, y + 48 + SHOP.length * RH + i * 9, { color: DIM, align: 'center' }));
+    }
     this.rects.leave = button(ctx, 'УЙТИ', cx, y + h - 24);
   }
 

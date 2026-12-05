@@ -11,7 +11,8 @@ import { ShadeBoss } from './shade.js';
 import { BOSSES } from './map.js';
 import { makeRng } from './rng.js';
 import { updateHazards } from './hazards.js';
-import { fightUpdate, armBoss, addPoise, NOVA_R, NOVA_DMG, POISE, SLOW_K } from './fight.js';
+import { fightUpdate, armBoss, addPoise, breakCombo, NOVA_R, NOVA_DMG, POISE, SLOW_K } from './fight.js';
+import { lineOfSight } from './combat.js';
 import { LINES, SHOP } from './dialogue.js';
 import { RESIDENTS, MEMORIES, ECHOES, memoryOf } from './story.js';
 
@@ -20,9 +21,12 @@ export const EMBER_RATE = 0.8; // shots/s added by each ember of power
 export const FLASH_R = 64, FLASH_DMG = 3, FLASH_CD = 4;
 const center = (o) => ({ x: o.x * TS + 4, y: -(o.y + 1) * TS + 4 });
 const key = (x, y) => x + ',' + y;
+// shop abilities a New Game+ carries over
+export const KEEP = ['flash', 'shield', 'blaze', 'split', 'magnet', 'coal', 'phoenix'];
+const NO_ELITE = new Set(['moth', 'egg', 'shardling']);
 
 export class Game {
-  constructor(seed, store, saveData = null) {
+  constructor(seed, store, saveData = null, opts = {}) {
     this.store = store;
     this.world = new World(seed);
     this.rng = makeRng(seed + 404);
@@ -35,9 +39,13 @@ export class Game {
     this.ended = false; this.stats = { deaths: 0, time: 0 };
     this.woke = new Set(); this.echoes = new Set(); this.time = 0; this.memories = new Set(); this.pendingMemory = null; this.prologue = false;
     const d = saveData;
+    this.ng = d ? (d.ng || 0) : (opts.ng || 0); // New Game+: shadows grow stronger each round
+    this.combo = 0; this.comboT = 0; this.wisp = null; this.wispT = 45; this.dashBuf = null;
     this.player = new Player(0, 0);
+    if (!d && opts.keep) for (const a of opts.keep) { this.player.abilities.add(a); this.bought.add(a); }
     this.player.onBreak = (x, y) => { this.broken.add(key(x, y)); this.events.push({ type: 'break', x, y }); };
-    this.player.onHurt = () => { this.events.push({ type: 'hurt' }); this.heat = Math.max(0, this.heat - 0.35); };
+    this.player.onHurt = () => { this.events.push({ type: 'hurt' }); this.heat = Math.max(0, this.heat - 0.35); breakCombo(this); this.hurtInFight = true; };
+    this.player.onPhoenix = () => { this.events.push({ type: 'phoenix', x: this.player.x, y: this.player.y }); breakCombo(this); };
     this.player.onShield = (up) => this.events.push({ type: up ? 'shield' : 'shieldBreak', x: this.player.x, y: this.player.y });
     this.heat = 0; this.heatIdle = 0; this.trail = []; this.rammed = new Set(); this.slowT = 0; this.dodgeCd = 0; this.hazards = []; this.history = [];
     if (d) this._apply(d);
@@ -49,6 +57,7 @@ export class Game {
       b.onDefeat = () => this._bossDefeated(id);
       b.onEvent = (type, name) => this.events.push({ type: 'boss', what: type, name, boss: id });
       armBoss(b);
+      if (this.ng) { b.maxHp = Math.round(b.maxHp * (1 + 0.35 * this.ng)); b.hp = b.maxHp; }
       return b;
     };
     this.spider = make('spider', SpiderBoss, d && d.boss);
@@ -77,6 +86,7 @@ export class Game {
     this.combat.fireRate = 3.2 + embers * EMBER_RATE;
     this.combat.pink = this.player.abilities.has('pink');
     this.combat.split = this.player.abilities.has('split');
+    this.combat.magnet = this.player.abilities.has('magnet') ? 70 : 24;
   }
 
   // lanterns per district: { zone: { lit, total } } (Great lanterns not counted)
@@ -181,14 +191,81 @@ export class Game {
     this.atGreat = id;
   }
 
+  // shadows at their places; about one in eight burns with fury (more in New Game+); urns back on the floors
   _spawnEnemies() {
-    this.enemies = this.world.spawns.filter(s => s.kind !== 'boss').map(s => makeEnemy(s.kind, s.x * TS + 4, -(s.y + 1) * TS + 4));
+    const pct = Math.min(60, 12 + 18 * this.ng), hpK = 1 + 0.5 * this.ng;
+    this.enemies = this.world.spawns.filter(s => s.kind !== 'boss').map((s, i) => {
+      const e = makeEnemy(s.kind, s.x * TS + 4, -(s.y + 1) * TS + 4);
+      if (!NO_ELITE.has(e.kind) && ((i + 1) * 2654435761 >>> 0) % 100 < pct) { e.elite = true; e.hp = e.maxHp = Math.round(e.hp * 2.2); e.sparks *= 3; e.r += 1; }
+      if (hpK > 1) e.hp = e.maxHp = Math.round(e.hp * hpK);
+      return e;
+    });
+    this.enemies.push(...this._urns());
+    this.player.phoenix = this.player.abilities.has('phoenix');
+  }
+  // clay urns standing on the floors of the rooms: a shot or a ram breaks them for a few sparks
+  _urns() {
+    if (!this._urnSpots) {
+      const w = this.world, rng = makeRng(w.seed + 77), out = [], arenas = new Set(Object.values(BOSSES).map(b => b.room));
+      for (const r of w.rooms) {
+        if (arenas.has(r.id) || r.zone === 'hub') continue;
+        let n = 0;
+        for (let k = 0; k < 10 && n < 2; k++) {
+          const x = r.X0 + 2 + Math.floor(rng() * Math.max(1, r.X1 - r.X0 - 3));
+          const ys = [];
+          for (let y = r.Y0 + 1; y < r.Y1; y++) if (w.get(x, y) === TILE.AIR && w.get(x, y + 1) === TILE.AIR && isSolid(w.get(x, y - 1)) && isSolid(w.get(x + 1, y - 1)) && isSolid(w.get(x - 1, y - 1)) && w.get(x + 1, y) === TILE.AIR && w.get(x - 1, y) === TILE.AIR) ys.push(y);
+          if (!ys.length) continue;
+          const y = ys[Math.floor(rng() * ys.length)];
+          if (out.some(o => Math.abs(o.x - x) < 4 && Math.abs(o.y - y) < 3)) continue;
+          if (w.lanterns.some(l => Math.abs(l.x - x) < 3 && Math.abs(l.y - y) < 3)) continue;
+          out.push({ x, y, zone: r.zone, v: Math.floor(rng() * 3) }); n++;
+        }
+      }
+      this._urnSpots = out;
+    }
+    return this._urnSpots.map(u => ({ kind: 'urn', prop: true, zone: u.zone, v: u.v, x: u.x * TS + 4, y: -(u.y + 1) * TS + 5, r: 4, hp: 1, maxHp: 1, sparks: 2, alive: true, flash: 0, t: 0 }));
+  }
+
+  // Блуждающий огонёк: now and then a shy wisp appears near the flame and flees; catch it for sparks
+  _wispUpdate(dt) {
+    const p = this.player, w = this.world;
+    const free = (x, y) => !isSolid(w.get(...tileOf(x, y))) && w.get(...tileOf(x, y)) !== TILE.WATER;
+    if (this.wisp) {
+      const o = this.wisp; o.t += dt;
+      const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy) || 1;
+      if (d < 9) {
+        const gift = 20 + 5 * this.ng; p.sparks += gift; this.stats.wisps = (this.stats.wisps || 0) + 1;
+        this.events.push({ type: 'wisp', x: o.x, y: o.y, gift }); this.wisp = null; return;
+      }
+      let ax = dx / d, ay = dy / d;
+      if (d > 100) { ax *= -0.4; ay *= -0.4; } // far off it lingers, teasing
+      ax += Math.sin(o.t * 3 + o.ph) * 0.7; ay += Math.cos(o.t * 2.3 + o.ph) * 0.7;
+      const k = Math.min(1, dt * 3); o.vx += (ax * 92 - o.vx) * k; o.vy += (ay * 92 - o.vy) * k;
+      const nx = o.x + o.vx * dt, ny = o.y + o.vy * dt;
+      if (free(nx, o.y)) o.x = nx; else { o.vx = -o.vx; o.vy += (this.rng() - 0.5) * 120; }
+      if (free(o.x, ny)) o.y = ny; else { o.vy = -o.vy; o.vx += (this.rng() - 0.5) * 120; }
+      if (o.t > 16 || d > 300) { this.events.push({ type: 'wispGone', x: o.x, y: o.y }); this.wisp = null; }
+      return;
+    }
+    if (this.bosses.some(b => b.active) || !this.room || this.room.zone === 'hub') return;
+    this.wispT -= dt;
+    if (this.wispT > 0) return;
+    this.wispT = 60 + this.rng() * 50;
+    for (let k = 0; k < 16; k++) {
+      const a = this.rng() * 6.283, r = 50 + this.rng() * 40, x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r;
+      if (!free(x, y) || !lineOfSight(w, p.x, p.y, x, y)) continue;
+      this.wisp = { x, y, vx: 0, vy: 0, t: 0, ph: this.rng() * 6 };
+      this.events.push({ type: 'wispSeen', x, y });
+      if (!this.seen.has('wispHint')) { this.seen.add('wispHint'); this.say('wispHint'); }
+      return;
+    }
+    this.wispT = 5;
   }
 
   serialize() {
     const p = this.player;
     return {
-      v: 1, sparks: p.sparks, hp: p.hp, maxHp: p.maxHp, shards: this.shards, items: [...this.collected], abilities: [...p.abilities],
+      v: 1, ng: this.ng, sparks: p.sparks, hp: p.hp, maxHp: p.maxHp, shards: this.shards, items: [...this.collected], abilities: [...p.abilities],
       lit: this.world.lanterns.filter(l => l.lit).map(l => key(l.x, l.y)), visited: [...this.visited], lastGreat: this.lastGreat,
       boss: !this.spider, raven: !this.raven, keeper: !this.keeper, serpent: !this.serpent, shade: !this.shade, ended: this.ended, stats: this.stats, echoes: [...this.echoes], burnt: [...this.burnt], seen: [...this.seen].filter(k => !k.startsWith('_')), bought: [...this.bought], met: this.met, woke: [...this.woke], memories: [...this.memories], prologue: this.prologue, broken: [...this.broken], knownMap: this.knownMap, bundle: this.bundle,
     };
@@ -234,7 +311,7 @@ export class Game {
   }
 
   rest(id) {
-    this.player.hp = this.player.maxHp;
+    this.player.hp = this.player.maxHp; this.player.phoenix = this.player.abilities.has('phoenix');
     this.lastGreat = id;
     this._spawnEnemies();
     this.events.push({ type: 'rest', id });
@@ -250,6 +327,7 @@ export class Game {
     if (id === 'map-clock') this.knownClock = true;
     if (id === 'shard') this._gainShard();
     if (id === 'flash') { this.player.abilities.add('flash'); this.say('flashGot'); }
+    if (id === 'magnet' || id === 'coal' || id === 'phoenix') { p.abilities.add(id); this.say(id + 'Got'); this._powerUp(); if (id === 'phoenix') p.phoenix = true; }
     if (id === 'shield' || id === 'blaze' || id === 'split') { this.player.abilities.add(id); this.say(id + 'Got'); this._powerUp(); if (id === 'shield') this.player.shieldT = 99; }
     this.events.push({ type: 'buy', id });
     this.save();
@@ -263,7 +341,7 @@ export class Game {
     this.flashCd = FLASH_CD;
     // full heat turns it into a Сверхновая: wider, much heavier, and it breaks a boss's poise
     const nova = this.heat >= 1, R = nova ? NOVA_R : FLASH_R, DMG = nova ? NOVA_DMG : FLASH_DMG;
-    if (nova) this.heat = 0;
+    if (nova) { this.heat = 0; this.stats.novas = (this.stats.novas || 0) + 1; }
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
@@ -299,6 +377,7 @@ export class Game {
 
   _bossDefeated(id) {
     const B = BOSSES[id];
+    if (!this.hurtInFight) { this.stats.flawless = (this.stats.flawless || 0) + 1; this.events.push({ type: 'flawless', boss: id }); }
     this.player.abilities.add(B.ability);
     const a = this._great(B.great); a.locked = false; a.lit = true;
     this[id] = null;
@@ -369,7 +448,7 @@ export class Game {
     this.bundle = p.sparks > 0 ? { x: p.x, y: p.y, amount: p.sparks } : null;
     p.sparks = 0; p.hp = p.maxHp; p.inv = 1.5; this.stats.deaths++;
     this.events.push({ type: 'death', x: p.x, y: p.y });
-    this.combat.shots.length = 0; this.heat = 0; this.trail = []; this.slowT = 0; this.hazards = [];
+    this.combat.shots.length = 0; this.heat = 0; this.trail = []; this.slowT = 0; this.hazards = []; this.wisp = null; this.dashBuf = null; breakCombo(this);
     for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); b.stun = 0; b.poise = 0; b.trans = 0; b.lastPhase = 0; } // the arena resets
     this._placeAt(this.lastGreat);
     this._spawnEnemies();
@@ -385,7 +464,9 @@ export class Game {
     this.flashCd = Math.max(0, (this.flashCd || 0) - dt);
     if (input.flash) this._flash();
     const dashTo = input.dash || (input.tap && { x: input.tap.x - p.x, y: input.tap.y - p.y });
-    if (dashTo && p.dash(dashTo.x, dashTo.y)) this.events.push({ type: 'dash' });
+    // a press while the dash recharges is kept for a moment and fires as soon as it can
+    if (dashTo) { if (p.dash(dashTo.x, dashTo.y)) { this.events.push({ type: 'dash' }); this.dashBuf = null; } else if (p.abilities.has('dash')) this.dashBuf = { x: dashTo.x, y: dashTo.y, t: 0.25 }; }
+    else if (this.dashBuf) { this.dashBuf.t -= dt; if (p.dash(this.dashBuf.x, this.dashBuf.y)) { this.events.push({ type: 'dash' }); this.dashBuf = null; } else if (this.dashBuf.t <= 0) this.dashBuf = null; }
     // the stick sets a point ahead of the flame; full tilt = full speed, half tilt = half speed
     const s = input.stick, target = s && (s.x || s.y) ? { x: p.x + s.x * 28, y: p.y + s.y * 28 } : input.target || null;
     p.update(dt, w, target);
@@ -393,11 +474,13 @@ export class Game {
     const ctx = this.ctx(), live = [];
     for (const e of this.enemies) {
       if (!e.alive) continue;
-      if (Math.abs(e.x - p.x) < ACTIVE && Math.abs(e.y - p.y) < ACTIVE) { updateEnemy(e, dt, ctx); live.push(e); }
+      if (Math.abs(e.x - p.x) < ACTIVE && Math.abs(e.y - p.y) < ACTIVE) { if (!e.prop) updateEnemy(e, e.elite ? dt * 1.2 : dt, ctx); else e.flash = Math.max(0, e.flash - dt); live.push(e); }
     }
     for (const b of this.bosses) {
       if (!b.active && Math.hypot(b.x - p.x, b.y - p.y) > ACTIVE * 1.5) continue;
       // a new phase: the boss rears up, throws the flame back and cannot be hurt for a moment
+      if (b.active && !b._fought) { b._fought = true; this.hurtInFight = false; }
+      if (!b.active) b._fought = false;
       if (b.active && b.alive && b.phase) {
         if (b.lastPhase && b.phase > b.lastPhase) {
           b.trans = 1.3; b.stun = 0; b.poise = 0;
@@ -418,6 +501,7 @@ export class Game {
     updateHazards(this, dt);
     this._deaths();
     this._burn(dt);
+    this._wispUpdate(dt);
 
     // lanterns
     let nearGreat = null;

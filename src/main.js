@@ -22,6 +22,10 @@ import { Prologue, LAND } from './prologue.js';
 import { Ending, HOME } from './ending.js';
 import { loadSettings, saveSettings, changeSetting } from './settings.js';
 import { drawVeraCrystal, drawLens } from './actors-art.js';
+import { Trophies } from './trophies.js';
+import { drawUrn, drawUrnGlint, drawWisp, drawElite, Critters, edgeArrow } from './extras.js';
+import { KEEP } from './game.js';
+import { TIPS } from './dialogue.js';
 const RES = Object.fromEntries(RESIDENTS.map(r => [r.id, r]));
 const FAMILY = {
   ignat: { id: 'ignat', pal: [[150, 150, 160], [40, 50, 80], [230, 200, 120], [226, 186, 156]], home: ['СПАСИБО, ОГОНЁК.\nТЫ ВЕРНУЛ МНЕ ДОЧЬ.', 'Я ДУМАЛ, БЕЗ СВЕТА\nНЕ БУДЕТ БОЛИ...', 'А БЕЗ СВЕТА НЕ БЫЛО\nИ НАС САМИХ.'] },
@@ -59,29 +63,40 @@ addEventListener('resize', resize);
 resize();
 
 const sound = new Sound();
+const joy = new Joystick();
 const ui = new UI();
 const settings = loadSettings();
 let settingsFrom = 'title';
 function applySettings() {
   ui.settings = settings;
   sound.setVolumes(settings);
+  joy.r = 16 + settings.stick * 4;
   screen.style.filter = settings.bright ? `brightness(${1 + settings.bright * 0.12}) saturate(${1 + settings.bright * 0.03})` : '';
 }
 applySettings();
-const joy = new Joystick();
-let flashQueued = false, dashQueued = null, dashPid = null, dashPressT = -9;
+const trophies = new Trophies();
+const critters = new Critters();
+let trophyQ = [], trophyToast = null, trophyCheck = 0, tipIdx = Math.floor(Math.random() * TIPS.length), plaque = null;
+const nums = []; // damage numbers
+// sound placed where it happened: left or right of the screen centre
+const panAt = (x) => ((x - cam.x) / view.w - 0.5) * 1.6;
+// how hard the frame works: below ~40 fps for a while, the particles thin out
+const perf = { acc: 0, n: 0, low: 0, lite: false };
+let flashQueued = false, dashQueued = null, dashPid = null, dashPressT = -9, swipe = null;
 const cam = { x: 0, y: 0 };
 let mode = 'title', game = null, renderer = null, t = 0;
 let confirm = false, banner = null, toast = null, shopMsg = null, flash = 0, shake = 0, deathFade = 0, freeze = 0, beat = 0;
 const popups = []; // floating words over the fight: УКЛОН, ОГЛУШЁН...
 const pop = (text, x, y, color) => { popups.push({ text, x, y, t: 0, color }); if (popups.length > 6) popups.shift(); };
-let canContinue = false, lastBurnSound = 0, memory = null, prologue = null, ending = null;
+let canContinue = false, canPlus = false, lastBurnSound = 0, pickN = 0, pickT = 0, memory = null, prologue = null, ending = null;
 const PINK = [255, 120, 190];
+const OUT_C = [20, 8, 34];
 
-function load(fresh) {
+function load(fresh, opts = {}) {
   const data = fresh ? null : parseSave(store.load());
-  canContinue = !!data;
-  game = new Game(SEED, store, data);
+  canContinue = !!data; canPlus = !!(data && data.ended);
+  game = new Game(SEED, store, data, opts);
+  critters.clear(); nums.length = 0;
   renderer = new SceneRenderer(game.world);
   wire();
   centerCam(true);
@@ -91,11 +106,23 @@ function wire() {
   const c = game.combat, ps = () => renderer.ps;
   let lastShot = 0;
   c.onFire = () => { if (t - lastShot > 0.12) { lastShot = t; sound.play('shot'); } };
-  c.onHit = (e) => { sound.play('hit'); ps().emit('spark', e.x, e.y, 3, { c: [255, 200, 120] }); };
-  c.onKill = (e) => { freeze = Math.max(freeze, 0.05); sound.play('kill'); ps().emit('darkspark', e.x, e.y, 18); ps().emit('burst', e.x, e.y, 10, { c: [190, 120, 255] }); };
+  c.onHit = (e, s, dmg, crit) => {
+    if (e.prop) return;
+    sound.play(crit ? 'crit' : 'hit', 0, panAt(e.x)); ps().emit('spark', e.x, e.y, crit ? 7 : 3, { c: crit ? [255, 250, 200] : [255, 200, 120] });
+    if (settings.nums && dmg) { nums.push({ v: dmg, crit, x: e.x + (Math.random() - 0.5) * 6, y: e.y - (e.r || 4) - 2, t: 0 }); if (nums.length > 14) nums.shift(); }
+  };
+  c.onKill = (e) => {
+    if (e.prop) { // an urn: clay shards and a clink, no hit-stop
+      sound.play('clay', 0, panAt(e.x)); ps().emit('burst', e.x, e.y, 14, { c: [190, 120, 80] }); ps().emit('burst', e.x, e.y, 4, { c: [255, 220, 120] });
+      return;
+    }
+    freeze = Math.max(freeze, e.elite ? 0.09 : 0.05); sound.play('kill', 0, panAt(e.x));
+    ps().emit('darkspark', e.x, e.y, e.elite ? 34 : 18); ps().emit('burst', e.x, e.y, e.elite ? 24 : 10, { c: e.elite ? [255, 90, 90] : [190, 120, 255] });
+    ps().emit('ring', e.x, e.y, 1, { c: e.elite ? [255, 120, 110] : [210, 160, 255], override: { size: (e.r || 4) + (e.elite ? 10 : 5) } });
+  };
   c.onBurn = (e) => ps().emit('spark', e.x, e.y, 4, { c: [255, 120, 190] });
   c.onBlock = (e) => { sound.play('reflect'); ps().emit('spark', e.x + (e.face || 1) * 5, e.y, 4, { c: [200, 220, 255] }); };
-  c.onPickup = (k) => { sound.play('pickup'); ps().emit('spark', game.player.x, game.player.y, 2, { c: k === 'heal' ? [255, 120, 140] : [255, 220, 120] }); };
+  c.onPickup = (k) => { if (t - pickT > 0.6) pickN = 0; pickT = t; sound.play('pickup', pickN++); ps().emit('spark', game.player.x, game.player.y, 2, { c: k === 'heal' ? [255, 120, 140] : [255, 220, 120] }); };
 }
 
 function startPrologue() {
@@ -159,6 +186,12 @@ function act(a) {
     case 'settings-back': mode = settingsFrom; break;
     case 'resume': mode = 'play'; break;
     case 'journal': mode = 'journal'; break;
+    case 'trophies': mode = 'trophies'; break;
+    case 'new-plus': confirm = 'plus'; break;
+    case 'plus-confirmed': { // New Game+: a fresh world, stronger shadows, the lamplighter's wares kept
+      const old = parseSave(store.load()), ng = ((old && old.ng) || 0) + 1, keep = old ? old.abilities.filter(a => KEEP.includes(a)) : [];
+      store.clear(); load(true, { ng, keep }); startPrologue(); break;
+    }
     case 'travel': mode = 'travel'; break;
     case 'mem-next': {
       const M = MEMORIES[memory.idx];
@@ -167,13 +200,19 @@ function act(a) {
       break;
     }
     case 'close': mode = 'play'; break;
-    case 'menu': load(false); mode = 'title'; sound.bossMusic(false); break;
+    case 'menu': game.save(); load(false); mode = 'title'; sound.bossMusic(false); break;
     case 'continue': startPlay(); break;
     case 'new': if (canContinue) confirm = true; else { store.clear(); load(true); startPrologue(); } break;
     case 'confirm-cancel': confirm = false; break;
     case 'new-confirmed': store.clear(); load(true); startPrologue(); break;
-    case 'advance': game.advanceDialogue(); if (!game.dialogue) mode = 'play'; else sound.play('talk'); break;
+    case 'advance': {
+      const d = game.dialogue;
+      if (d && d.shown != null && d.shown < d.lines[d.i].replace('\n', '').length) { d.shown = 999; break; } // a tap shows the whole page
+      game.advanceDialogue(); if (!game.dialogue) mode = 'play'; else { game.dialogue.shown = 0; sound.play('talk', voiceOf(game.dialogue)); }
+      break;
+    }
     default:
+      if (a === 'paused') { mode = 'paused'; break; }
       if (a.startsWith('set-')) {
         const [, key, dir] = a.split('-');
         changeSetting(settings, key, dir === 'dec' ? -1 : 1); saveSettings(settings); applySettings();
@@ -208,12 +247,18 @@ screen.addEventListener('pointerdown', (e) => {
     return;
   }
   if (!joy.active) joy.down(bx, by, e.pointerId);
+  else if (game.player.abilities.has('dash')) swipe = { id: e.pointerId, x: bx, y: by, t }; // a second finger: swipe to dash
 });
 screen.addEventListener('pointermove', (e) => {
   const [bx, by] = toBuf(e);
   if (mapDrag && e.pointerId === mapDrag.id && mode === 'map') {
     const dx = Math.round(bx - mapDrag.x), dy = Math.round(by - mapDrag.y);
     if (dx || dy) { ui.minimap.pan(dx, dy); mapDrag.x += dx; mapDrag.y += dy; mapDrag.moved += Math.abs(dx) + Math.abs(dy); }
+    return;
+  }
+  if (swipe && e.pointerId === swipe.id) {
+    const dx = bx - swipe.x, dy = by - swipe.y;
+    if (Math.hypot(dx, dy) > 14 && t - swipe.t < 0.35) { dashQueued = { x: dx, y: dy }; dashPressT = t; swipe = null; }
     return;
   }
   joy.move(bx, by, e.pointerId);
@@ -226,12 +271,13 @@ const release = (e) => {
     return;
   }
   if (e.pointerId === dashPid) dashPid = null;
+  if (swipe && e.pointerId === swipe.id) swipe = null;
   joy.up(e.pointerId);
 };
 screen.addEventListener('pointerup', release);
 screen.addEventListener('pointercancel', release);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (mode === 'play') mode = 'paused'; joy.up(joy.id); sound.suspend(); }
+  if (document.hidden) { if (mode === 'play') mode = 'paused'; joy.up(joy.id); sound.suspend(); if (game && mode !== 'title' && mode !== 'prologue') game.save(); }
   else sound.resume();
 });
 
@@ -333,6 +379,19 @@ function handleEvents() {
       case 'shieldBreak': sound.play('shieldBreak'); ps.emit('burst', e.x, e.y, 20, { c: [200, 230, 255] }); shake = Math.max(shake, 0.15); break;
       case 'hurt': sound.play('hurt'); shake = Math.max(shake, 0.25); freeze = Math.max(freeze, 0.08); break;
       case 'buy': break;
+      case 'room': { const r = game.world.byId[e.id]; if (r && game.room && game.room.zone === r.zone && banner && banner.t > 3) plaque = { text: r.name, t: 0 }; else if (r && (!banner || banner.t > 3)) plaque = { text: r.name, t: 0 }; break; }
+      case 'combo': sound.play('combo', e.mult - 2); pop('ИСКРЫ Х' + e.mult + '!', e.x, e.y - 16, e.mult >= 3 ? [255, 130, 210] : [255, 220, 120]); renderer.ps.emit('ring', e.x, e.y, 1, { c: [255, 220, 140], override: { size: 18 } }); break;
+      case 'comboLost': pop('КОМБО ' + e.n, game.player.x, game.player.y - 18, [150, 130, 180]); break;
+      case 'elite': pop('ЯРОСТНАЯ!', e.x, e.y - 12, [255, 120, 110]); break;
+      case 'wispSeen': sound.play('wisp', 0, panAt(e.x)); ps.emit('burst', e.x, e.y, 10, { c: [180, 230, 255] }); break;
+      case 'wispGone': ps.emit('burst', e.x, e.y, 12, { c: [160, 210, 255] }); break;
+      case 'wisp': sound.play('wisp'); sound.play('great'); flash = Math.max(flash, 0.3); toast = { text: 'ОГОНЁК ПОЙМАН! +' + e.gift + ' ИСКР', t: 0 };
+        ps.emit('burst', e.x, e.y, 40, { c: [190, 235, 255] }); ps.emit('ring', e.x, e.y, 1, { c: [200, 240, 255], override: { size: 26 } }); break;
+      case 'phoenix': sound.play('phoenix'); flash = 0.8; shake = Math.max(shake, 0.5); freeze = Math.max(freeze, 0.2); pop('ПЕРО ФЕНИКСА!', e.x, e.y - 14, [255, 170, 80]);
+        for (let a = 0; a < 48; a++) ps.emit('burst', e.x, e.y, 1, { c: a % 2 ? [255, 140, 60] : [255, 230, 140], override: { vx: Math.cos(a / 48 * 6.283) * 200, vy: Math.sin(a / 48 * 6.283) * 200 } });
+        break;
+      case 'flawless': pop('БЕЗ ЕДИНОЙ ЦАРАПИНЫ!', game.player.x, game.player.y - 24, [255, 240, 160]); break;
+      case 'shop': tipIdx++; break;
     }
     if (e.type === 'dialogue' || (game.dialogue && mode === 'play')) mode = 'dialogue';
     if (e.type === 'shop' && mode === 'play') { mode = 'shop'; shopMsg = null; }
@@ -350,7 +409,8 @@ function handleEvents() {
 
 // ---------- drawing ----------
 function sceneState(playing) {
-  const g = game, live = g.enemies.filter(e => e.alive && Math.abs(e.x - cam.x - view.w / 2) < view.w && Math.abs(e.y - cam.y - view.h / 2) < view.h);
+  const g = game, near = g.enemies.filter(e => e.alive && Math.abs(e.x - cam.x - view.w / 2) < view.w && Math.abs(e.y - cam.y - view.h / 2) < view.h);
+  const live = near.filter(e => !e.prop), urns = near.filter(e => e.prop);
   const n = g.world.npcs[0], items = g.items;
   const lights = [...combatLights(g.combat, live), ...items.map(itemLight)];
   const nl = wpx(n); lights.push({ x: nl.x + 4, y: nl.y - 12, rgb: [0.9, 0.6, 0.3], r: 16 });
@@ -391,12 +451,16 @@ function sceneState(playing) {
   const bosses = g.bosses.filter(b => b.alive && Math.abs(b.x - cam.x - view.w / 2) < view.w && Math.abs(b.y - cam.y - view.h / 2) < view.h);
   for (const b of bosses) lights.push(...bossLights(b));
   if (g.bundle) lights.push({ x: g.bundle.x, y: g.bundle.y, rgb: [0.8, 0.5, 0.2], r: 14 });
+  for (const u of urns) lights.push({ x: u.x, y: u.y - 2, rgb: [0.35, 0.25, 0.12], r: 9, noMap: true });
+  for (const e of live) if (e.elite) lights.push({ x: e.x, y: e.y, rgb: [0.7, 0.15, 0.15], r: 16, noMap: true });
+  if (g.wisp) lights.push({ x: g.wisp.x, y: g.wisp.y, rgb: [0.45, 0.8, 1], r: 26 });
   const p = g.player;
   const hide = (prologue && prologue.t < LAND) || (p.inv > 0 && !p.dashing && Math.floor(t * 20) % 2 === 0);
   const pink = p.abilities.has('pink');
   const roofs = g.room && g.room.zone === 'roofs';
   return {
     player: hide ? null : { x: p.x, y: p.y, rgb: pink ? PINK : null, hot: g.heat >= 1 },
+    zone: g.room ? g.room.zone : 'hub', storm: !!g.shade,
     wind: roofs ? 0.45 + Math.sin(t * 0.6) * 0.35 + Math.sin(t * 1.7) * 0.15 : 0,
     lights,
     drawBase: (c, cm, tt) => {
@@ -406,6 +470,8 @@ function sceneState(playing) {
       for (const o of family) drawResident(c, o.R, o.x - cm.x, o.y - cm.y, tt, false);
       if (vera) drawVeraCrystal(c, vera.x - cm.x, vera.y - cm.y, tt, true);
       if (lensOn) drawLens(c, lensOn.x - cm.x, lensOn.y - cm.y, lensOn.lit, tt, true);
+      for (const u of urns) drawUrn(c, u, cm, tt);
+      critters.draw(c, cm, tt);
       for (const e of live) drawEnemyBase(c, e, cm, tt);
       for (const b of bosses) drawBossBase(c, b, cm, tt);
       for (const o of pends) drawPendulum(c, o.pd.x - cm.x, o.pd.y - cm.y, o.b.x - cm.x, o.b.y - cm.y, true, tt);
@@ -413,7 +479,9 @@ function sceneState(playing) {
     },
     drawEmit: (c, cm, tt) => {
       drawLamplighter(c, n, cm, tt, false);
-      for (const e of live) drawEnemyEmit(c, e, cm, tt);
+      for (const e of live) { if (e.elite) drawElite(c, e, cm, tt); drawEnemyEmit(c, e, cm, tt); }
+      if (g.wisp) drawWisp(c, g.wisp, cm, tt);
+      for (const u of urns) drawUrnGlint(c, u, cm, tt);
       for (const b of bosses) drawBossEmit(c, b, cm, tt);
       for (const it of items) drawItem(c, it, cm, tt);
       if (g.bundle) drawBundle(c, g.bundle, cm, tt);
@@ -448,6 +516,10 @@ function drawFightFx(c, g, cm, tt, hide) {
     c.fillStyle = `rgba(255,240,190,${0.6 * k})`; c.fillRect(x, y - h + 1, 1, Math.max(1, h - 1));
   }
   const p = g.player;
+  if (!hide && p.abilities.has('dash') && (p.dashCd > 0 || g.dashBuf)) { // the dash recharging: a ring that closes round the flame
+    const k = 1 - p.dashCd / 0.45, n = Math.round(16 * k);
+    for (let i = 0; i < n; i++) { const an = -Math.PI / 2 + i / 16 * 6.283; c.fillStyle = g.dashBuf ? 'rgba(255,240,180,0.9)' : 'rgba(255,210,140,0.45)'; c.fillRect(Math.round(p.x - cm.x + Math.cos(an) * 6), Math.round(p.y - cm.y + Math.sin(an) * 6), 1, 1); }
+  }
   if (!hide && p.shield) {
     for (let k = 0; k < 24; k++) { const an = k / 24 * 6.283 + tt * 1.5, rr = 8 + Math.sin(tt * 3 + k) * 0.4; c.fillStyle = k % 6 === 0 ? 'rgba(240,250,255,0.95)' : 'rgba(160,210,255,0.55)'; c.fillRect(Math.round(p.x - cm.x + Math.cos(an) * rr), Math.round(p.y - cm.y + Math.sin(an) * rr), 1, 1); }
   }
@@ -491,7 +563,18 @@ function windFx(dt) {
   if (r && r.gust > 0) for (let i = 0; i < 6; i++) ps.emit('wind', cam.x + (r.gustDir > 0 ? 0 : view.w) + (Math.random() - 0.5) * 20, cam.y + Math.random() * view.h, 1, { c: [220, 230, 255], override: { vx: r.gustDir * (260 + Math.random() * 120), vy: (Math.random() - 0.5) * 10, life: 1.2, ph: 2.5 } });
 }
 
-const uiState = () => ({ settings, memory, joy, dashPressT, game, muted: sound.muted, canContinue, confirm, banner, toast, shopMsg });
+const uiState = () => ({ settings, memory, joy, dashPressT, game, muted: sound.muted, canContinue, canPlus, confirm, banner, toast, shopMsg, trophies, trophyToast, tipIdx });
+// each speaker has a voice: the pitch of the little blips as the text types out
+function voiceOf(d) {
+  const who = d.who || '';
+  if (d.key && /^(intro|lamplighter)/.test(d.key)) return 0.42;
+  if (who === 'ЭХО ВЕРЫ') return 1.25;
+  if (who) { let h = 0; for (const ch of who) h = (h * 31 + ch.charCodeAt(0)) % 997; return 0.55 + (h % 40) / 100; }
+  return 0.9; // the voice of the lantern
+}
+// colour grading per district, blended softly over the whole picture
+const GRADE = { hub: [255, 190, 120, 0.12], catacombs: [90, 60, 200, 0.22], roofs: [255, 150, 120, 0.14], clock: [255, 190, 90, 0.18], crystal: [80, 200, 255, 0.2], lighthouse: [120, 110, 200, 0.18], ending: [255, 200, 120, 0.2] };
+const grade = { c: [255, 190, 120], a: 0.12 };
 const rv = { w: 0, h: 0 };
 const rview = () => { rv.w = view.w + 1; rv.h = view.h + 1; rv.safeTop = view.safeTop; rv.safeBot = view.safeBot; return rv; };
 
@@ -500,6 +583,22 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; t += dt;
   if (memory) memory.t += dt;
+  if (plaque) plaque.t += dt; if (trophyToast) trophyToast.t += dt;
+  // a page of dialogue types itself out with the speaker's voice
+  const dl = game && game.dialogue;
+  if (dl) {
+    if (dl.shown == null) { dl.shown = 0; dl.blip = 0; }
+    const len = dl.lines[dl.i].replace('\n', '').length;
+    if (mode === 'dialogue' && dl.shown < len) { dl.shown += dt * 42; dl.blip -= dt; if (dl.blip <= 0) { dl.blip = 0.07; sound.play('talk', voiceOf(dl)); } }
+  }
+  sound.duck(mode === 'dialogue' ? 0.55 : ['paused', 'map', 'journal', 'shop', 'settings', 'trophies', 'travel'].includes(mode) ? 0.4 : 1);
+  sound.underwater(mode === 'play' && game.player.inWater);
+  // trophies: checked twice a second, shown one at a time
+  if (mode === 'play' || mode === 'ending') { trophyCheck -= dt; if (trophyCheck <= 0) { trophyCheck = 0.5; trophyQ.push(...trophies.check(game)); } }
+  if (trophyQ.length && (!trophyToast || trophyToast.t > 3.2) && (mode === 'play' || mode === 'ending')) { trophyToast = { T: trophyQ.shift(), t: 0 }; sound.play('trophy'); }
+  // performance: thin the particles out on a struggling device
+  perf.acc += dt; perf.n++;
+  if (perf.acc > 2) { const fps = perf.n / perf.acc; perf.low = fps < 40 ? perf.low + 1 : 0; perf.acc = 0; perf.n = 0; if (perf.low >= 2 && !perf.lite) { perf.lite = true; renderer.ps.max = 320; renderer.ps.lite = true; } }
   if (banner) banner.t += dt; if (toast) toast.t += dt; if (shopMsg) shopMsg.t += dt;
   flash = Math.max(0, flash - dt); shake = Math.max(0, shake - dt); deathFade = Math.max(0, deathFade - dt * 0.8);
 
@@ -512,6 +611,10 @@ function frame(now) {
     if (p1.hp === 1 && p1.maxHp > 1 && !p1.dead) { beat -= dt; if (beat <= 0) { beat = 1.15; sound.play('heart'); } } else beat = 0;
     if (game.player.dashing) renderer.ps.emit('trail', game.player.x, game.player.y, 3, { c: game.player.abilities.has('pink') ? [255, 170, 215] : [255, 230, 160] });
     windFx(dt);
+    critters.update(dt, game.world, cam, view, game.player, game.room ? game.room.zone : 'hub');
+    if (game.wisp && Math.random() < dt * 30) renderer.ps.emit('trail', game.wisp.x, game.wisp.y, 1, { c: [170, 225, 255] });
+    for (const n of nums) n.t += dt;
+    while (nums.length && nums[0].t > 0.8) nums.shift();
     { const b = game.bosses.find(x => x.active && x.alive); if (b) sound.bossPhase(b.phase || 1); }
     handleEvents();
     // a memory of the Lighthouse waits until the talking is done
@@ -554,6 +657,12 @@ function frame(now) {
   renderer.drawBackground(sctx, cf, view, t, S, dt, alt, prologue ? prologue.progress() : ending ? ending.progress() : game.progress());
   sctx.setTransform(1, 0, 0, 1, 0, 0);
   sctx.drawImage(buf, -Math.round((cf.x - ci.x) * S), -Math.round((cf.y - ci.y) * S), buf.width * S, buf.height * S);
+  if (!perf.lite) { // the district's colour grade, eased from one to the next (skipped on a struggling device)
+    const G = GRADE[mode === 'ending' ? 'ending' : (game.room && game.room.zone) || 'hub'] || GRADE.hub, k = Math.min(1, dt * 1.5);
+    for (let i = 0; i < 3; i++) grade.c[i] += (G[i] - grade.c[i]) * k; grade.a += (G[3] - grade.a) * k;
+    sctx.globalCompositeOperation = 'soft-light'; sctx.fillStyle = `rgba(${grade.c.map(Math.round).join(',')},${grade.a.toFixed(3)})`; sctx.fillRect(0, 0, screen.width, screen.height);
+    sctx.globalCompositeOperation = 'source-over';
+  }
   uctx.clearRect(0, 0, view.w, view.h);
   if (flash > 0) { uctx.fillStyle = `rgba(255,240,200,${flash * (settings.flashes ? 0.5 : 0.12)})`; uctx.fillRect(0, 0, view.w, view.h); }
   if (mode === 'play' && game.player.hp === 1 && game.player.maxHp > 1 && !game.player.dead) {
@@ -576,6 +685,22 @@ function frame(now) {
     if (mode !== 'play') continue;
     const a = o.t < 0.8 ? 1 : 1 - (o.t - 0.8) / 0.3, col = a > 0.5 ? o.color : o.color.map(v => Math.round(v * 0.6));
     drawText(uctx, o.text, Math.round(o.x - cf.x), Math.round(o.y - cf.y - o.t * 14), { color: col, outline: [20, 8, 34], align: 'center' });
+  }
+  if (mode === 'play') {
+    for (const n of nums) {
+      const a = n.t < 0.55 ? 1 : 1 - (n.t - 0.55) / 0.25, y = Math.round(n.y - cf.y - n.t * 18 + n.t * n.t * 10);
+      drawText(uctx, String(n.v) + (n.crit ? '!' : ''), Math.round(n.x - cf.x), y, { color: n.crit ? (a > 0.5 ? [255, 240, 120] : [180, 150, 70]) : (a > 0.5 ? [255, 255, 255] : [150, 140, 170]), outline: OUT_C, align: 'center' });
+    }
+    // arrows at the screen edge: shadows close by but out of sight, the wisp, the lost sparks
+    const p = game.player, off = (x, y) => x < cf.x || x > cf.x + view.w || y < cf.y + (view.safeTop || 0) || y > cf.y + view.h - (view.safeBot || 0);
+    let na = 0;
+    for (const e of game.enemies) {
+      if (!e.alive || e.prop || na > 5 || Math.abs(e.x - p.x) > 200 || Math.abs(e.y - p.y) > 240 || !off(e.x, e.y)) continue;
+      edgeArrow(uctx, view, e.x - cf.x, e.y - cf.y, e.elite ? [255, 90, 90] : [220, 120, 200], t, view.safeTop || 0, view.safeBot || 0); na++;
+    }
+    if (game.wisp && off(game.wisp.x, game.wisp.y)) edgeArrow(uctx, view, game.wisp.x - cf.x, game.wisp.y - cf.y, [170, 230, 255], t, view.safeTop || 0, view.safeBot || 0);
+    if (game.bundle && off(game.bundle.x, game.bundle.y)) edgeArrow(uctx, view, game.bundle.x - cf.x, game.bundle.y - cf.y, [255, 200, 90], t, view.safeTop || 0, view.safeBot || 0);
+    if (plaque && plaque.t < 2.4) { const a = Math.min(1, plaque.t / 0.3, (2.4 - plaque.t) / 0.5); if (a > 0.2) drawText(uctx, plaque.text, Math.floor(view.w / 2), (view.safeTop || 0) + 44, { color: a > 0.6 ? [220, 200, 255] : [110, 100, 140], outline: OUT_C, align: 'center' }); }
   }
   if (deathFade > 0) { uctx.fillStyle = `rgba(8,3,20,${Math.min(1, deathFade * 1.3)})`; uctx.fillRect(0, 0, view.w, view.h); }
   if (mode === 'title') { uctx.fillStyle = 'rgba(8,3,20,0.35)'; uctx.fillRect(0, 0, view.w, view.h); }

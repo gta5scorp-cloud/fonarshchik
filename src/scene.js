@@ -40,7 +40,7 @@ export class SceneRenderer {
     const wind = state.wind || 0;
     if (this.scene.width !== view.w || this.scene.height !== view.h) this.resize(view.w, view.h);
     this.cache.budget(this.first ? 99 : 2); this.first = false;
-    ambientSpawn(ps, world, cam, view, dt, this.rng);
+    ambientSpawn(ps, world, cam, view, dt, this.rng, state.zone, state.storm);
     const prgb = state.player && state.player.rgb, hot = state.player && state.player.hot;
     if (state.player && this.rng() < dt * (hot ? 90 : 40)) ps.emit('trail', state.player.x + (this.rng() - 0.5) * 3, state.player.y + 1, 1, { c: hot ? [255, 240, 190] : prgb ? [255, 150, 200] : [255, 200, 110] });
     ps.update(dt, wind);

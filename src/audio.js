@@ -18,7 +18,10 @@ export class Sound {
     this.master = ac.createGain(); this.master.gain.value = this.muted ? 0 : 0.8;
     // a gentle limiter so stacked hits never clip
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.2;
-    this.master.connect(comp).connect(ac.destination);
+    // under water everything goes muffled: a lowpass the flame's bubble opens and closes
+    this.lp = ac.createBiquadFilter(); this.lp.type = 'lowpass'; this.lp.frequency.value = 20000; this.lp.Q.value = 0.8;
+    this.master.connect(this.lp).connect(comp).connect(ac.destination);
+    this.duckK = 1;
     this.musicBus = ac.createGain(); this.musicBus.connect(this.master);
     this.sfx = ac.createGain(); this.sfx.connect(this.master);
     // the space: a generated hall impulse (2.6 s, darker as it fades) and a soft echo
@@ -59,9 +62,12 @@ export class Sound {
     this.vol = { music: v.music, sfx: v.sfx };
     if (!this.ac) return;
     const t = this.ac.currentTime;
-    this.musicBus.gain.setTargetAtTime(0.55 * (v.music / 7) ** 1.5, t, 0.05);
+    this.musicBus.gain.setTargetAtTime(0.55 * (v.music / 7) ** 1.5 * (this.duckK ?? 1), t, 0.12);
     this.sfx.gain.setTargetAtTime(1.4 * (v.sfx / 8) ** 1.5, t, 0.05);
   }
+  // the music steps back while someone speaks or the game is paused
+  duck(k) { if (this.duckK === k) return; this.duckK = k; if (this.ac) this.setVolumes(this.vol); }
+  underwater(on) { if (!this.ac || this._uw === on) return; this._uw = on; this.lp.frequency.setTargetAtTime(on ? 650 : 20000, this.ac.currentTime, on ? 0.08 : 0.2); }
   suspend() { if (this.ac) this.ac.suspend(); }
   resume() { if (this.ac) this.ac.resume(); }
 
@@ -112,13 +118,16 @@ export class Sound {
   }
 
   // short effects. arg: shot heat 0..1 and the like
-  play(name, arg = 0) {
+  // pan: -1 (left) .. 1 (right), where the sound happened on the screen
+  play(name, arg = 0, pan = 0) {
     if (!this.ac) return;
     const t = this.ac.currentTime;
     // the same sound twice within 30 ms is one sound
     if (this.last[name] && t - this.last[name] < 0.03) return; this.last[name] = t;
     const K = () => this._inKey(2), G = LOUDER[name], bus = this.sfx;
-    if (G) { const g = this.ac.createGain(); g.gain.value = G; g.connect(bus); this.sfx = g; }
+    let out = bus;
+    if (pan && this.ac.createStereoPanner) { const pn = this.ac.createStereoPanner(); pn.pan.value = Math.max(-0.8, Math.min(0.8, pan)); pn.connect(bus); out = pn; }
+    if (G || out !== bus) { const g = this.ac.createGain(); g.gain.value = G || 1; g.connect(out); this.sfx = g; }
     try { this._play(name, arg, t, K); } finally { this.sfx = bus; }
   }
   _play(name, arg, t, K) {
@@ -150,7 +159,10 @@ export class Sound {
       case 'crack': this._noise(t, 0.12, 0.18, 4000, 1.5, 'bandpass'); this._noise(t + 0.08, 0.1, 0.12, 3000, 1.5, 'bandpass'); break;
       case 'phase': { this._sweep(60, 30, 'sine', t, 1.4, 0.4); this._noise(t, 1.2, 0.2, 200, 0.7, 'lowpass', 2000); const ch = K(); ch.forEach((f, i) => this._tone(f / 2, 'sawtooth', t + i * 0.03, 1.4, 0.03)); break; }
       case 'break': this._noise(t, 0.3, 0.32, 1000, 0.8, 'lowpass', 180); this._tone(110, 'square', t, 0.1, 0.06); this._noise(t + 0.05, 0.15, 0.1, 3000, 2); break;
-      case 'pickup': { const ch = K(); this._tone(ch[Math.floor(Math.random() * ch.length)] * 2, 'sine', t, 0.18, 0.045); break; }
+      case 'pickup': { // sparks picked up in a row climb the chord, like a little glissando
+        const ch = K(), i = Math.floor(arg) % 9, f = ch[i % ch.length] * 2 * Math.pow(2, Math.floor(i / ch.length));
+        this._tone(f, 'sine', t, 0.16, 0.045); this._tone(f * 2, 'sine', t, 0.08, 0.012); break;
+      }
       case 'great': { const ch = K(); [...ch.map(f => f / 2), ...ch].forEach((f, i) => { this._tone(f, 'sine', t + i * 0.08, 2.6, 0.08); this._fm(f * 2, 2, 0.5, t + i * 0.08, 1.4, 0.025); }); this._sweep(70, 40, 'sine', t, 1.2, 0.2); break; }
       case 'shard': { const ch = K(); [...ch, ch[0] * 2].forEach((f, i) => this._fm(f * 2, 3.5, 0.9, t + i * 0.07, 1.1, 0.05)); break; }
       case 'roar': {
@@ -164,7 +176,13 @@ export class Sound {
       case 'ability': { const ch = K(); [...ch, ...ch.map(f => f * 2)].forEach((f, i) => { this._tone(f, 'triangle', t + i * 0.1, 1.6, 0.06); this._fm(f, 2, 0.4, t + i * 0.1, 1.2, 0.025); }); break; }
       case 'buy': this._fm(1046.5, 3.5, 1, t, 0.4, 0.06); this._fm(1568, 3.5, 1, t + 0.08, 0.6, 0.06); break;
       case 'deny': this._tone(180, 'square', t, 0.12, 0.04); this._tone(150, 'square', t + 0.1, 0.15, 0.04); break;
-      case 'talk': { const ch = K(); this._tone(ch[Math.floor(Math.random() * ch.length)] * (0.5 + Math.random() * 0.1), 'triangle', t, 0.05, 0.03); break; }
+      case 'talk': { const ch = K(); this._tone(ch[Math.floor(Math.random() * ch.length)] * (arg || 0.5) * (1 + Math.random() * 0.1), 'triangle', t, 0.05, 0.03); break; }
+      case 'trophy': { const ch = K(); ch.concat(ch.map(f => f * 2)).forEach((f, i) => this._fm(f, 3.5, 0.9, t + i * 0.07, 1.2, 0.05)); this._noise(t, 0.6, 0.04, 7000, 1, 'highpass'); break; }
+      case 'combo': { const ch = K(); [0, 1, 2].forEach(i => this._tone(ch[i % ch.length] * (2 + arg), 'triangle', t + i * 0.05, 0.25, 0.05)); break; }
+      case 'clay': this._noise(t, 0.12, 0.2, 2200, 1.2, 'bandpass', 900); this._tone(330 + Math.random() * 120, 'triangle', t, 0.06, 0.06); this._noise(t + 0.03, 0.2, 0.06, 4000, 2, 'highpass'); break;
+      case 'wisp': { const ch = K(); ch.forEach((f, i) => this._fm(f * 4, 2.76, 0.7, t + i * 0.04, 0.8, 0.035)); break; }
+      case 'phoenix': this._sweep(200, 900, 'sawtooth', t, 0.5, 0.06); this._sweep(300, 1400, 'sine', t, 0.6, 0.12); this._noise(t, 0.8, 0.12, 900, 0.7, 'bandpass', 4000); break;
+      case 'crit': this._sweep(1800, 900, 'square', t, 0.05, 0.025); this._noise(t, 0.04, 0.06, 6000, 2, 'highpass'); break;
       case 'caw': this._sweep(760, 380, 'sawtooth', t, 0.24, 0.08); this._sweep(700, 330, 'sawtooth', t + 0.27, 0.3, 0.07); this._noise(t, 0.55, 0.08, 1400, 2); break;
       case 'burn': this._noise(t, 0.2, 0.06, 2400, 1.5, 'bandpass', 900); break;
       case 'ui': this._fm(988, 2, 0.6, t, 0.12, 0.05); break;
@@ -209,7 +227,7 @@ export class Sound {
 }
 
 // small, frequent sounds need a lift to sit above the music
-const LOUDER = { shot: 2.2, hit: 2.2, dash: 2.5, pickup: 2.5, talk: 3, ui: 2.5, web: 2.5, burn: 2.5, blink: 2.5, swoop: 2.2, zap: 2.5, tell: 2.2, charge: 2.2, reflect: 2.5, puff: 2.5, unfreeze: 2, break: 1.8, crack: 1.5, deny: 1.6 };
+const LOUDER = { clay: 2, crit: 2, shot: 2.2, hit: 2.2, dash: 2.5, pickup: 2.5, talk: 3, ui: 2.5, web: 2.5, burn: 2.5, blink: 2.5, swoop: 2.2, zap: 2.5, tell: 2.2, charge: 2.2, reflect: 2.5, puff: 2.5, unfreeze: 2, break: 1.8, crack: 1.5, deny: 1.6 };
 
 // the orchestra the sequencer plays
 class Instruments {
