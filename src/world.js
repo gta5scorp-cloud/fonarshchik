@@ -5,6 +5,7 @@ import { ROOMS, START, skyCell } from './map.js';
 import { fillHub } from './zones/hub.js';
 import { fillCatacombs } from './zones/catacombs.js';
 import { fillRoofs } from './zones/roofs.js';
+import { RESIDENTS } from './story.js';
 
 export const CELL_W = 36;
 export const CELL_H = 40;
@@ -29,7 +30,7 @@ export class World {
   constructor(seed = 1) {
     this.seed = seed;
     this.version = 0; this.dirty = [];
-    this.lanterns = []; this.decor = []; this.spawns = []; this.items = []; this.npcs = []; this.gates = [];
+    this.lanterns = []; this.sleepers = []; this.homes = []; this.decor = []; this.spawns = []; this.items = []; this.npcs = []; this.gates = [];
     this.winds = []; // {x0,y0,x1,y1 tiles, fx,fy px/s^2, wall}: streams carry the flame, walls only a dash crosses
     const cxs = ROOMS.flatMap(r => [r.cx, r.cx + r.w - 1]), cys = ROOMS.flatMap(r => [r.cy, r.cy + r.h - 1]);
     this.cxMin = Math.min(...cxs); this.cyMin = Math.min(...cys);
@@ -101,6 +102,7 @@ export class World {
       for (const p of r.exitPts) this._worm(r, p, r.anchor, rng);
     }
     for (const r of this.rooms) this._content(r);
+    this._residents();
     this.start = { x: this.npcs[0].x + 4, y: GROUND_TOP + 3 };
     for (const r of this.rooms) {
       const rng = makeRng(S * 53 + hashStr(r.id));
@@ -215,6 +217,32 @@ export class World {
         placed++;
       }
     }
+  }
+
+  // residents asleep in the dark: on a floor beside the room's anchor (in the hub's upper rooms, on a
+  // terrace); and the doors of the Lower Town they return to once woken
+  _residents() {
+    for (const R of RESIDENTS) {
+      const r = this.byId[R.room];
+      let x = r.anchor.x + R.at, y;
+      if (r.zone === 'hub' && r.cy > 0) { // a terrace plank with room to stand
+        const spots = [];
+        for (let yy = r.y0; yy <= r.y1; yy++) for (let xx = r.x0 + 2; xx <= r.x1 - 2; xx++)
+          if (this.get(xx, yy) === TILE.WOOD && this.open(xx, yy + 2, 1)) spots.push([xx, yy + 1]);
+        [x, y] = spots[Math.floor(spots.length / 2)] || [x, r.anchor.y];
+      } else {
+        const minY = r.water ? r.waterLine + 1 : r.y0 + 1;
+        y = this.floorBelow(x, r.anchor.y, minY);
+        this.clear(x - 1, y, x + 1, y + 2);
+        if (!isSolid(this.get(x, y - 1))) this.fg[this.idx(x, y - 1)] = r.zone === 'roofs' ? TILE.SLATE : TILE.STONE;
+      }
+      this.sleepers.push({ id: R.id, x, y, room: r.id });
+    }
+    const doors = this.decor.filter(d => d.kind === 'door' && this.roomAt(d.x, d.y)?.zone === 'hub').sort((a, b) => a.x - b.x);
+    // homes nearest the square first, so the first woken stand where the player is
+    const sq = this.npcs[0] ? this.npcs[0].x : 0;
+    doors.sort((a, b) => Math.abs(a.x - sq) - Math.abs(b.x - sq));
+    RESIDENTS.forEach((R, i) => { const d = doors[i % doors.length]; this.homes.push({ id: R.id, x: d.x + 3 + (i >= doors.length ? 2 : 0), y: d.y }); });
   }
 
   // AIR (not water) in a (2k+1)^2 box

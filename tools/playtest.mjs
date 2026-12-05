@@ -44,7 +44,7 @@ try {
     (function loop() { st.frames++; requestAnimationFrame(loop); })();
     setInterval(() => {
       const g = F.game; if (!g) return;
-      if (F.mode !== 'play') { F.act(F.mode === 'map' || F.mode === 'shop' ? 'close' : F.mode === 'paused' ? 'resume' : 'advance'); return; }
+      if (F.mode !== 'play') { F.act(F.mode === 'map' || F.mode === 'shop' ? 'close' : F.mode === 'paused' || F.mode === 'journal' ? 'resume' : F.mode === 'memory' ? 'mem-next' : 'advance'); return; }
       g.player.hp = g.player.maxHp; // the bot tours; it does not fight for its life
       const p = g.player, tx = Math.floor(p.x / TS), ty = -Math.floor(p.y / TS) - 1;
       const room = g.world.byId[order[st.i % order.length]];

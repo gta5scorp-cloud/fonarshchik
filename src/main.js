@@ -12,13 +12,21 @@ import { Joystick } from './input.js';
 import { UI } from './ui.js';
 import { Sound } from './audio.js';
 import { drawEnemyBase, drawEnemyEmit, drawShots, drawPickups, combatLights, drawBossBase, drawBossEmit, bossLights } from './enemy-art.js';
-import { drawLamplighter, drawItem, itemLight, drawBundle } from './actors-art.js';
+import { drawLamplighter, drawItem, itemLight, drawBundle, drawResident, drawSleeperGlow } from './actors-art.js';
+import { RESIDENTS, MEMORIES, memoryOf } from './story.js';
+import { drawText } from './font.js';
+import { Prologue, LAND } from './prologue.js';
+const RES = Object.fromEntries(RESIDENTS.map(r => [r.id, r]));
 
 const SEED = 1;
 const screen = document.getElementById('screen');
 const sctx = screen.getContext('2d');
+// the world is drawn into buf (one pixel larger than the view, shifted by the camera's fraction of a
+// pixel when blitted: smooth scrolling); the sky panorama straight onto the screen; the HUD into ubuf
 const buf = document.createElement('canvas');
 const ctx = buf.getContext('2d');
+const ubuf = document.createElement('canvas');
+const uctx = ubuf.getContext('2d');
 const params = new URLSearchParams(location.search);
 const store = params.has('nosave') ? { load: () => null, save() { }, clear() { } } : localStore;
 
@@ -28,7 +36,8 @@ document.body.appendChild(safeProbe);
 let view;
 function resize() {
   view = computeView(innerWidth, innerHeight, devicePixelRatio || 1);
-  buf.width = view.w; buf.height = view.h;
+  buf.width = view.w + 1; buf.height = view.h + 1;
+  ubuf.width = view.w; ubuf.height = view.h;
   screen.width = view.w * view.scale; screen.height = view.h * view.scale;
   screen.style.width = (screen.width / view.dpr) + 'px';
   screen.style.height = (screen.height / view.dpr) + 'px';
@@ -46,7 +55,7 @@ let flashQueued = false, dashQueued = null, dashPid = null, dashPressT = -9;
 const cam = { x: 0, y: 0 };
 let mode = 'title', game = null, renderer = null, t = 0;
 let confirm = false, banner = null, toast = null, shopMsg = null, flash = 0, shake = 0, deathFade = 0;
-let canContinue = false, lastBurnSound = 0;
+let canContinue = false, lastBurnSound = 0, memory = null, prologue = null;
 const PINK = [255, 120, 190];
 
 function load(fresh) {
@@ -68,6 +77,17 @@ function wire() {
   c.onPickup = (k) => { sound.play('pickup'); ps().emit('spark', game.player.x, game.player.y, 2, { c: k === 'heal' ? [255, 120, 140] : [255, 220, 120] }); };
 }
 
+function startPrologue() {
+  prologue = new Prologue(); mode = 'prologue'; confirm = false;
+  sound.zone('hub');
+}
+function endPrologue() {
+  prologue = null; game.prologue = true; game.met = true;
+  startPlay();
+  game.say('intro'); mode = 'dialogue'; sound.play('talk');
+  game.save();
+}
+
 function startPlay() {
   mode = 'play'; confirm = false;
   sound.zone(game.world.roomAt(...tileAt(game.player)).zone);
@@ -77,10 +97,15 @@ function startPlay() {
 
 const tileAt = (p) => [Math.floor(p.x / TS), -Math.floor(p.y / TS) - 1];
 
-function centerCam(snap) {
+// the camera eases toward the flame by time, not by frames (the same on 60 and 120 Hz screens),
+// leading a little in the direction of flight
+function centerCam(snap, dt = 1 / 60) {
   const p = game.player;
-  const tx = p.x - view.w / 2, ty = p.y - view.h * 0.55;
-  if (snap) { cam.x = tx; cam.y = ty; } else { cam.x += (tx - cam.x) * 0.12; cam.y += (ty - cam.y) * 0.12; }
+  const lead = Math.min(1, dt * 3);
+  cam.lx = (cam.lx || 0) + ((p.vx || 0) * 0.18 - (cam.lx || 0)) * lead;
+  cam.ly = (cam.ly || 0) + ((p.vy || 0) * 0.12 - (cam.ly || 0)) * lead;
+  const tx = p.x - view.w / 2 + cam.lx, ty = p.y - view.h * 0.55 + cam.ly;
+  if (snap) { cam.x = tx; cam.y = ty; cam.lx = cam.ly = 0; } else { const k = 1 - Math.exp(-dt * 6.5); cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k; }
   clampCamera(cam, game.world, view);
 }
 
@@ -94,17 +119,28 @@ function act(a) {
   sound.play('ui');
   switch (a) {
     case 'pause': mode = 'paused'; break;
-    case 'map': mode = 'map'; break;
+    case 'map': mode = 'map'; ui.minimap = null; ui.draw(uctx, 'map', view, t, uiState()); ui.minimap.open(game, view); break;
+    case 'zoom-in': ui.minimap.zoom(1, view); break;
+    case 'zoom-out': ui.minimap.zoom(-1, view); break;
+    case 'legend': ui.minimap.legend = !ui.minimap.legend; break;
     case 'sound': sound.toggle(); break;
     case 'resume': mode = 'play'; break;
+    case 'journal': mode = 'journal'; break;
+    case 'mem-next': {
+      const M = MEMORIES[memory.idx];
+      if (memory.t < 0.3) break;
+      if (++memory.page >= M.lines.length) { mode = memory.from || 'play'; memory = null; } else memory.t = 0;
+      break;
+    }
     case 'close': mode = 'play'; break;
     case 'menu': load(false); mode = 'title'; sound.bossMusic(false); break;
     case 'continue': startPlay(); break;
-    case 'new': if (canContinue) confirm = true; else { store.clear(); load(true); startPlay(); } break;
+    case 'new': if (canContinue) confirm = true; else { store.clear(); load(true); startPrologue(); } break;
     case 'confirm-cancel': confirm = false; break;
-    case 'new-confirmed': store.clear(); load(true); startPlay(); break;
+    case 'new-confirmed': store.clear(); load(true); startPrologue(); break;
     case 'advance': game.advanceDialogue(); if (!game.dialogue) mode = 'play'; else sound.play('talk'); break;
     default:
+      if (a.startsWith('mem-')) { memory = { idx: +a.slice(4), page: 0, t: 0, from: 'journal' }; mode = 'memory'; break; }
       if (a.startsWith('buy-')) {
         const ok = game.buy(a.slice(4));
         shopMsg = { text: ok ? 'СПАСИБО, ОГОНЁК!' : 'НЕ ХВАТАЕТ ИСКР', ok, t: 0 };
@@ -118,6 +154,8 @@ screen.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   sound.unlock();
   const [bx, by] = toBuf(e);
+  if (mode === 'prologue') { prologue.skip(); return; }
+  if (mode === 'map') { mapDrag = { x: bx, y: by, id: e.pointerId, moved: 0 }; return; }
   if (mode !== 'play') { act(ui.hit(bx, by, mode, view, { confirm })); return; }
   if (act(ui.hit(bx, by, mode, view))) return;
   if (game.player.abilities.has('flash') && ui.onFlash(bx, by, view)) { flashQueued = true; return; }
@@ -130,9 +168,21 @@ screen.addEventListener('pointerdown', (e) => {
   if (!joy.active) joy.down(bx, by, e.pointerId);
 });
 screen.addEventListener('pointermove', (e) => {
-  const [bx, by] = toBuf(e); joy.move(bx, by, e.pointerId);
+  const [bx, by] = toBuf(e);
+  if (mapDrag && e.pointerId === mapDrag.id && mode === 'map') {
+    const dx = Math.round(bx - mapDrag.x), dy = Math.round(by - mapDrag.y);
+    if (dx || dy) { ui.minimap.pan(dx, dy); mapDrag.x += dx; mapDrag.y += dy; mapDrag.moved += Math.abs(dx) + Math.abs(dy); }
+    return;
+  }
+  joy.move(bx, by, e.pointerId);
 });
+let mapDrag = null;
 const release = (e) => {
+  if (mapDrag && e.pointerId === mapDrag.id) {
+    const d = mapDrag; mapDrag = null;
+    if (mode === 'map' && d.moved < 5) { const [bx, by] = toBuf(e); act(ui.hit(bx, by, 'map', view)); }
+    return;
+  }
   if (e.pointerId === dashPid) dashPid = null;
   joy.up(e.pointerId);
 };
@@ -186,6 +236,17 @@ function handleEvents() {
         break;
       }
       case 'ability': sound.play('ability'); break;
+      case 'wake':
+        sound.play('great'); flash = 0.25;
+        ps.emit('burst', e.x, e.y - 4, 30, { c: [180, 230, 255] });
+        ps.emit('ember', e.x, e.y - 4, 12, { c: [255, 220, 150] });
+        toast = { text: '+' + e.gift + ' ИСКР', t: 0 };
+        break;
+      case 'awake': {
+        const name = { catacombs: 'КАТАКОМБЫ', roofs: 'КРЫШИ', clock: 'ЧАСОВАЯ БАШНЯ' }[e.zone] || '';
+        banner = { text: name + ' ПРОСНУЛИСЬ!', sub: 'ВСЕ ФОНАРИ ЗАЖЖЕНЫ', t: 0 }; sound.play('ability'); flash = 0.4;
+        break;
+      }
       case 'break': sound.play('break'); { const p = wpx(e); ps.emit('burst', p.x, p.y, 8, { c: [170, 110, 60] }); } shake = Math.max(shake, 0.12); break;
       case 'dash': sound.play('dash'); break;
       case 'flash': sound.play('great'); flash = 0.45; shake = Math.max(shake, 0.2);
@@ -221,20 +282,32 @@ function sceneState(playing) {
       lights.push({ x: x * TS + 4, y: -(y + 1) * TS + 4, rgb: c, noGlow: true });
     if (g.spider && g.spider.alive) lights.push({ x: g.spider.x, y: g.spider.y, rgb: [0.7, 0.3, 0.6], r: 48 });
   }
+  // residents: asleep where they fell, or home at their doors once woken
+  const onScr = (x, y) => Math.abs(x - cam.x - view.w / 2) < view.w && Math.abs(y - cam.y - view.h / 2) < view.h;
+  const sleepers = g.sleepers.filter(s => !g.woke.has(s.id)).map(s => ({ R: RES[s.id], x: s.x * TS + 4, y: -s.y * TS })).filter(o => onScr(o.x, o.y));
+  const homes = g.world.homes.filter(h => g.woke.has(h.id)).map(h => ({ R: RES[h.id], x: h.x * TS + 4, y: -h.y * TS })).filter(o => onScr(o.x, o.y));
+  for (const o of sleepers) lights.push({ x: o.x, y: o.y - 12, rgb: [0.35, 0.5, 0.8], r: 12 });
+  // a woken resident greets the flame flying by
+  for (const o of homes) {
+    const near = Math.hypot(o.x - g.player.x, o.y - 6 - g.player.y) < 26;
+    if (near && !o.R._greet) { o.R._greet = { t, i: ((o.R._gi = (o.R._gi || 0) + 1) - 1) % o.R.home.length }; }
+    if (!near && o.R._greet && t - o.R._greet.t > 3.5) o.R._greet = null;
+  }
   const bosses = g.bosses.filter(b => b.alive && Math.abs(b.x - cam.x - view.w / 2) < view.w && Math.abs(b.y - cam.y - view.h / 2) < view.h);
   for (const b of bosses) lights.push(...bossLights(b));
   if (g.bundle) lights.push({ x: g.bundle.x, y: g.bundle.y, rgb: [0.8, 0.5, 0.2], r: 14 });
   const p = g.player;
-  const hide = p.inv > 0 && !p.dashing && Math.floor(t * 20) % 2 === 0;
+  const hide = (prologue && prologue.t < LAND) || (p.inv > 0 && !p.dashing && Math.floor(t * 20) % 2 === 0);
   const pink = p.abilities.has('pink');
   const roofs = g.room && g.room.zone === 'roofs';
   return {
     player: hide ? null : { x: p.x, y: p.y, rgb: pink ? PINK : null },
     wind: roofs ? 0.45 + Math.sin(t * 0.6) * 0.35 + Math.sin(t * 1.7) * 0.15 : 0,
-    altitude: Math.max(0, -cam.y - 50 * TS) / (150 * TS),
     lights,
     drawBase: (c, cm, tt) => {
       drawLamplighter(c, n, cm, tt, true);
+      for (const o of sleepers) drawResident(c, o.R, o.x - cm.x, o.y - cm.y, tt, true);
+      for (const o of homes) drawResident(c, o.R, o.x - cm.x, o.y - cm.y, tt, false);
       for (const e of live) drawEnemyBase(c, e, cm, tt);
       for (const b of bosses) drawBossBase(c, b, cm, tt);
     },
@@ -246,6 +319,12 @@ function sceneState(playing) {
       if (g.bundle) drawBundle(c, g.bundle, cm, tt);
       drawShots(c, g.combat, cm, tt);
       drawPickups(c, g.combat, cm, tt);
+      for (const o of sleepers) drawSleeperGlow(c, o.x - cm.x, o.y - cm.y, tt);
+      for (const o of homes) {
+        const gr = o.R._greet; if (!gr || tt - gr.t > 3.5) continue;
+        const lines = o.R.home[gr.i].split('\n');
+        lines.forEach((l, i) => drawText(c, l, Math.round(o.x - cm.x), Math.round(o.y - cm.y - 26 + i * 9 - (lines.length - 1) * 9), { color: [255, 240, 210], outline: [20, 8, 34], align: 'center' }));
+      }
     },
   };
 }
@@ -267,10 +346,15 @@ function windFx(dt) {
   if (r && r.gust > 0) for (let i = 0; i < 6; i++) ps.emit('wind', cam.x + (r.gustDir > 0 ? 0 : view.w) + (Math.random() - 0.5) * 20, cam.y + Math.random() * view.h, 1, { c: [220, 230, 255], override: { vx: r.gustDir * (260 + Math.random() * 120), vy: (Math.random() - 0.5) * 10, life: 1.2, ph: 2.5 } });
 }
 
+const uiState = () => ({ memory, joy, dashPressT, game, muted: sound.muted, canContinue, confirm, banner, toast, shopMsg });
+const rv = { w: 0, h: 0 };
+const rview = () => { rv.w = view.w + 1; rv.h = view.h + 1; rv.safeTop = view.safeTop; rv.safeBot = view.safeBot; return rv; };
+
 // ---------- loop ----------
 let last = performance.now();
 function frame(now) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; t += dt;
+  if (memory) memory.t += dt;
   if (banner) banner.t += dt; if (toast) toast.t += dt; if (shopMsg) shopMsg.t += dt;
   flash = Math.max(0, flash - dt); shake = Math.max(0, shake - dt); deathFade = Math.max(0, deathFade - dt * 0.8);
 
@@ -281,35 +365,59 @@ function frame(now) {
     if (game.player.dashing) renderer.ps.emit('trail', game.player.x, game.player.y, 3, { c: game.player.abilities.has('pink') ? [255, 170, 215] : [255, 230, 160] });
     windFx(dt);
     handleEvents();
-    centerCam(false);
+    // a memory of the Lighthouse waits until the talking is done
+    if (mode === 'play' && game.pendingMemory && !game.dialogue) {
+      memory = { idx: memoryOf(game.pendingMemory), page: 0, t: 0 }; game.pendingMemory = null; mode = 'memory'; sound.play('ability');
+    }
+    centerCam(false, dt);
+  } else if (mode === 'prologue') {
+    prologue.update(dt);
+    const p = game.player;
+    cam.x = (p.x - view.w / 2) * prologue.pan(); cam.y = p.y - view.h * 0.55 - prologue.lift(); cam.lx = cam.ly = 0;
+    clampCamera(cam, game.world, view);
+    if (prologue.t >= LAND && !prologue.landed) {
+      prologue.landed = true; flash = 0.7; shake = 0.4; sound.play('great');
+      renderer.ps.emit('burst', p.x, p.y, 60, { c: [255, 220, 140] }); renderer.ps.emit('ember', p.x, p.y, 20, { c: [255, 200, 110] });
+    }
+    if (prologue.done) endPrologue();
   } else if (mode === 'title') {
     const p = game.player; // the flame idles in the square while the menu is open
     p.y += Math.sin(t * 1.6) * 0.15;
-    centerCam(false);
+    centerCam(false, dt);
   }
 
-  const view2 = view;
-  const sc = { x: cam.x + (shake > 0 ? (Math.random() - 0.5) * 6 * shake : 0), y: cam.y + (shake > 0 ? (Math.random() - 0.5) * 6 * shake : 0) };
-  renderer.render(ctx, sc, view2, t, dt, sceneState(mode === 'play'));
-  if (flash > 0) { ctx.fillStyle = `rgba(255,240,200,${flash * 0.5})`; ctx.fillRect(0, 0, view.w, view.h); }
-  if (deathFade > 0) { ctx.fillStyle = `rgba(8,3,20,${Math.min(1, deathFade * 1.3)})`; ctx.fillRect(0, 0, view.w, view.h); }
-  if (mode === 'title') { ctx.fillStyle = 'rgba(8,3,20,0.35)'; ctx.fillRect(0, 0, view.w, view.h); }
-  ui.draw(ctx, mode, view, t, { joy, dashPressT, game, muted: sound.muted, canContinue, confirm, banner, toast, shopMsg });
-
+  // a shake is a smooth wobble, not per-frame noise
+  const sx = shake > 0 ? Math.sin(t * 61) * 3 * shake : 0, sy = shake > 0 ? Math.cos(t * 53) * 3 * shake : 0;
+  const cf = { x: cam.x + sx, y: cam.y + sy }, ci = { x: Math.floor(cf.x), y: Math.floor(cf.y) };
+  const S = view.scale;
+  ctx.clearRect(0, 0, buf.width, buf.height);
+  renderer.render(ctx, ci, rview(), t, dt, sceneState(mode === 'play'));
   sctx.imageSmoothingEnabled = false;
-  sctx.drawImage(buf, 0, 0, screen.width, screen.height);
+  sctx.setTransform(S, 0, 0, S, 0, 0);
+  const alt = Math.max(0, -cam.y - 50 * TS) / (150 * TS);
+  renderer.drawBackground(sctx, cf, view, t, S, dt, alt, prologue ? prologue.progress() : game.progress());
+  sctx.setTransform(1, 0, 0, 1, 0, 0);
+  sctx.drawImage(buf, -Math.round((cf.x - ci.x) * S), -Math.round((cf.y - ci.y) * S), buf.width * S, buf.height * S);
+  uctx.clearRect(0, 0, view.w, view.h);
+  if (flash > 0) { uctx.fillStyle = `rgba(255,240,200,${flash * 0.5})`; uctx.fillRect(0, 0, view.w, view.h); }
+  if (deathFade > 0) { uctx.fillStyle = `rgba(8,3,20,${Math.min(1, deathFade * 1.3)})`; uctx.fillRect(0, 0, view.w, view.h); }
+  if (mode === 'title') { uctx.fillStyle = 'rgba(8,3,20,0.35)'; uctx.fillRect(0, 0, view.w, view.h); }
+  ui.draw(uctx, mode, view, t, uiState());
+  if (prologue) prologue.draw(uctx, view, renderer.bg.lensScreen, { x: game.player.x - cf.x, y: game.player.y - cf.y }, t);
+  sctx.drawImage(ubuf, 0, 0, view.w * S, view.h * S);
   requestAnimationFrame(frame);
 }
 
 load(false);
 // test hooks: ?play skips the title, ?room=<id> teleports, ?mode=map|shop|paused opens a screen
-if (params.has('play') || params.has('room')) {
+if (params.has('prologue')) startPrologue();
+else if (params.has('play') || params.has('room')) {
   if (params.has('dash')) game.player.abilities.add('dash');
   if (params.has('pink')) { game.player.abilities.add('pink'); game.combat.pink = true; }
   if (params.has('room')) { const r = game.world.byId[params.get('room')]; game.player.x = r.anchor.x * TS + 4; game.player.y = -(r.anchor.y + 1) * TS + 4; centerCam(true); }
   if (params.has('met')) game.met = true;
   startPlay();
-  if (params.get('mode')) mode = params.get('mode');
+  if (params.get('mode') === 'map') act('map'); else if (params.get('mode')) mode = params.get('mode');
 }
 requestAnimationFrame(frame);
 window.__fonar = { get game() { return game; }, cam, get view() { return view; }, get mode() { return mode; }, set mode(m) { mode = m; }, act, joy, renderer: () => renderer };

@@ -8,6 +8,7 @@ import { RavenBoss } from './raven.js';
 import { BOSSES } from './map.js';
 import { makeRng } from './rng.js';
 import { LINES, SHOP } from './dialogue.js';
+import { RESIDENTS, MEMORIES, memoryOf } from './story.js';
 
 const TS = 8, TOUCH = 10, ACTIVE = 380, BURN_TIME = 0.32, SPREAD = 0.07;
 export const EMBER_RATE = 0.8; // shots/s added by each ember of power
@@ -26,6 +27,7 @@ export class Game {
     this.fires = new Map(); // key -> {x, y, t}: thorn/web tiles burning away
     this.shards = 0; this.met = false; this.knownMap = false; this.knownRoofs = false; this.bundle = null; this.dialogue = null;
     this.lastGreat = 'square'; this.seen = new Set(); this.room = null;
+    this.woke = new Set(); this.memories = new Set(); this.pendingMemory = null; this.prologue = false;
     const d = saveData;
     this.player = new Player(0, 0);
     this.player.onBreak = (x, y) => { this.broken.add(key(x, y)); this.events.push({ type: 'break', x, y }); };
@@ -60,6 +62,24 @@ export class Game {
     this.combat.pink = this.player.abilities.has('pink');
   }
 
+  // lanterns per district: { zone: { lit, total } } (Great lanterns not counted)
+  lanternStats() {
+    const out = {};
+    for (const l of this.world.lanterns) {
+      if (l.great) continue;
+      const z = l.zone || (l.zone = (this.world.roomAt(l.x, l.y) || { zone: 'hub' }).zone);
+      const o = out[z] || (out[z] = { lit: 0, total: 0 });
+      o.total++; if (l.lit) o.lit++;
+    }
+    return out;
+  }
+  // what the sky panorama shows: rings on the Lighthouse, districts whose windows burn again
+  progress() {
+    const st = this.lanternStats(), done = (z) => !!st[z] && st[z].lit === st[z].total;
+    const rings = ['spider', 'raven'].filter(id => !this[id]).length;
+    return { rings, awake: { hub: this.hubLife ? this.hubLife() : 0, catacombs: done('catacombs'), roofs: done('roofs'), clock: false } };
+  }
+
   get sparks() { return this.player.sparks; }
   get items() { return this.world.items.filter(i => !this.collected.has(i.id)); }
 
@@ -79,6 +99,9 @@ export class Game {
     for (const b of d.broken) { const [x, y] = b.split(',').map(Number); if (this.world.get(x, y) === TILE.PLANK) this.world.set(x, y, TILE.AIR); this.broken.add(b); }
     for (const b of d.burnt || []) { const [x, y] = b.split(',').map(Number); if (isBurnable(this.world.get(x, y))) this.world.set(x, y, TILE.AIR); this.burnt.add(b); }
     for (const s of d.seen || []) this.seen.add(s);
+    for (const s of d.woke || []) this.woke.add(s);
+    for (const s of d.memories || []) this.memories.add(s);
+    this.prologue = d.prologue !== false; // older saves never saw it and should not
     this.bundle = d.bundle || null;
     if (d.boss) { const a = this._great('arena'); a.locked = false; a.lit = true; }
     if (d.raven) { const a = this._great('roost'); a.locked = false; a.lit = true; }
@@ -101,12 +124,32 @@ export class Game {
     return {
       v: 1, sparks: p.sparks, hp: p.hp, maxHp: p.maxHp, shards: this.shards, items: [...this.collected], abilities: [...p.abilities],
       lit: this.world.lanterns.filter(l => l.lit).map(l => key(l.x, l.y)), visited: [...this.visited], lastGreat: this.lastGreat,
-      boss: !this.spider, raven: !this.raven, burnt: [...this.burnt], seen: [...this.seen].filter(k => !k.startsWith('_')), bought: [...this.bought], met: this.met, broken: [...this.broken], knownMap: this.knownMap, bundle: this.bundle,
+      boss: !this.spider, raven: !this.raven, burnt: [...this.burnt], seen: [...this.seen].filter(k => !k.startsWith('_')), bought: [...this.bought], met: this.met, woke: [...this.woke], memories: [...this.memories], prologue: this.prologue, broken: [...this.broken], knownMap: this.knownMap, bundle: this.bundle,
     };
   }
   save() { this.store.save(JSON.stringify(this.serialize())); this.events.push({ type: 'saved' }); }
 
-  say(k) { this.dialogue = { key: k, lines: LINES[k], i: 0 }; this.events.push({ type: 'dialogue', key: k }); }
+  say(k, lines = LINES[k], who = null) { this.dialogue = { key: k, lines, i: 0, who }; this.events.push({ type: 'dialogue', key: k }); }
+
+  get sleepers() { return this.world.sleepers; }
+  hubLife() { return this.woke.size / RESIDENTS.length; }
+  marksFinds() { return this.woke.has('mila'); }
+  // residents asleep where the map may show them: in visited rooms, or all of them once Mila is home
+  sleepersShown() { return this.sleepers.filter(s => !this.woke.has(s.id) && (this.visited.has(s.room) || this.woke.has('mila'))); }
+  _wake(s) {
+    const R = RESIDENTS.find(r => r.id === s.id), p = this.player;
+    this.woke.add(s.id);
+    const gift = s.id === 'akim' ? 30 : 10;
+    p.sparks += gift;
+    this.events.push({ type: 'wake', id: s.id, x: s.x * TS + 4, y: -(s.y + 1) * TS - 2, gift });
+    this.say('wake:' + s.id, R.lines, R.name);
+    this.save();
+  }
+  // the first time a Great lantern burns its memory of the Lighthouse waits to be shown
+  _memory(greatId) {
+    if (memoryOf(greatId) < 0 || this.memories.has(greatId)) return;
+    this.memories.add(greatId); this.pendingMemory = greatId;
+  }
   advanceDialogue() { if (!this.dialogue) return; if (++this.dialogue.i >= this.dialogue.lines.length) this.dialogue = null; }
 
   rest(id) {
@@ -148,6 +191,18 @@ export class Game {
     return true;
   }
 
+  // every lantern of a district burning again: the district wakes, and gives a flame shard
+  _districtCheck(l) {
+    const z = l.zone || (this.world.roomAt(l.x, l.y) || {}).zone;
+    if (!z || z === 'hub' || this.seen.has('awake-' + z)) return;
+    const st = this.lanternStats()[z];
+    if (!st || st.lit < st.total) return;
+    this.seen.add('awake-' + z);
+    this.events.push({ type: 'awake', zone: z });
+    this._gainShard();
+    this.save();
+  }
+
   _gainShard() {
     this.shards++;
     if (this.shards % 4 === 0) { this.player.maxHp = Math.min(8, this.player.maxHp + 1); this.player.hp = this.player.maxHp; this.say('fullShard'); }
@@ -164,6 +219,7 @@ export class Game {
     this.events.push({ type: 'ability', id: B.ability });
     this._powerUp();
     this.say(B.ability === 'dash' ? 'dashGot' : 'pinkGot');
+    this._memory(B.great);
     this.save();
   }
 
@@ -240,10 +296,16 @@ export class Game {
       if (l.great) {
         if (l.locked) continue;
         nearGreat = l.id;
-        if (!l.lit) { l.lit = true; this.events.push({ type: 'light', great: true, x: l.x, y: l.y }); }
+        if (!l.lit) { l.lit = true; this.events.push({ type: 'light', great: true, x: l.x, y: l.y }); this._memory(l.id); }
         if (this.atGreat !== l.id) this.rest(l.id);
-      } else if (!l.lit) { l.lit = true; this.events.push({ type: 'light', x: l.x, y: l.y, color: l.color }); }
+      } else if (!l.lit) {
+        l.lit = true; p.sparks += 2;
+        this.events.push({ type: 'light', x: l.x, y: l.y, color: l.color });
+        this._districtCheck(l);
+      }
     }
+    // residents asleep: come close and they wake
+    for (const s of this.sleepers) if (!this.woke.has(s.id) && Math.hypot(s.x * TS + 4 - p.x, -(s.y + 1) * TS - 2 - p.y) < 14) { this._wake(s); break; }
     this.atGreat = nearGreat;
     // items
     for (const it of this.items) {

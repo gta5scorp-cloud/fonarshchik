@@ -60,3 +60,29 @@ export function pipSprite(full, flick) {
   const rows = full && flick ? PIP.map((r, i) => i === 0 ? '....y..' : i === 1 ? '...Yy..' : r) : PIP;
   return art('pip' + full + flick, rows, key);
 }
+
+// Residents: a small townsperson. Asleep they are a slumped shadow with a cold, dim flame above
+// the head; woken they stand at their door in their own colours. 7x11
+const PERSON = ['..hhh..', '.hhhhh.', '..sss..', '..ese..', '..sss..', '.cCCCc.', 'cCCCCCc', 'sCCCCCs', '.CCtCC.', '.CCCCC.', '.dd.dd.'];
+const SHADOW = { h: [44, 26, 70], s: [36, 22, 60], e: [120, 90, 170], C: [30, 18, 52], c: [24, 14, 42], t: [54, 34, 84], d: [18, 10, 30] };
+export function drawResident(ctx, R, x, y, t, asleep) {
+  // x, y: screen px of the feet centre
+  const [hair, cloth, trim, skin] = R.pal;
+  const key = asleep ? SHADOW : { h: hair, s: skin, e: [40, 24, 40], C: cloth, c: cloth.map(v => v * 0.7), t: trim, d: [40, 26, 40] };
+  const blink = !asleep && (t + R.pal[0][0]) % 5 < 0.12;
+  const rows = asleep ? PERSON.slice(1).map((r, i) => i === 2 ? '..s.s..' : r) : blink ? PERSON.map((r, i) => i === 3 ? '..sss..' : r) : PERSON;
+  const bob = asleep ? Math.round(Math.sin(t * 1.2 + x) * 0.5) : (Math.sin(t * 2 + x) > 0.6 ? -1 : 0);
+  ctx.drawImage(art('res:' + R.id + ':' + asleep + blink, rows, key), Math.round(x) - 3, Math.round(y) - rows.length + bob);
+}
+// the dim cold flame of a sleeper and its drifting z's (emissive pass)
+export function drawSleeperGlow(ctx, x, y, t) {
+  const f = 0.5 + 0.5 * Math.sin(t * 3 + x);
+  ctx.fillStyle = `rgba(150,200,255,${0.45 + f * 0.35})`;
+  ctx.fillRect(Math.round(x), Math.round(y) - 14, 1, 2);
+  ctx.fillStyle = `rgba(220,240,255,${0.5 + f * 0.4})`; ctx.fillRect(Math.round(x), Math.round(y) - 13, 1, 1);
+  for (let k = 0; k < 2; k++) {
+    const ph = (t * 0.4 + k * 0.5 + x * 0.01) % 1, zx = Math.round(x + 3 + ph * 5 + k), zy = Math.round(y - 12 - ph * 10);
+    ctx.fillStyle = `rgba(190,180,240,${(1 - ph) * 0.8})`;
+    ctx.fillRect(zx, zy, 3, 1); ctx.fillRect(zx + 1, zy + 1, 1, 1); ctx.fillRect(zx, zy + 2, 3, 1);
+  }
+}

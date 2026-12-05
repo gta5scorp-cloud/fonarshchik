@@ -17,7 +17,7 @@ test('title fits the narrowest screen at scale 3', () => {
 });
 
 test('the UI has the new screens and no endless-mode text', () => {
-  const src = fs.readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8');
+  const src = ['ui.js', 'minimap.js'].map(f => fs.readFileSync(new URL('../src/' + f, import.meta.url), 'utf8')).join('');
   for (const s of ['ПРОДОЛЖИТЬ', 'НОВАЯ ИГРА', 'ТОЧНО? ПРОГРЕСС ПРОПАДЁТ', 'КАРТА', 'ПАУЗА']) assert.ok(src.includes(s), s);
   assert.ok(!src.includes('РЕКОРД'));
 });

@@ -1,5 +1,5 @@
 // Offline cache: everything the game needs. Bump VERSION on every release.
-const VERSION = 'fonar-v7';
+const VERSION = 'fonar-v8';
 const FILES = [
   './',
   './index.html',
@@ -19,6 +19,10 @@ const FILES = [
   './src/light.js',
   './src/input.js',
   './src/main.js',
+  './src/minimap.js',
+  './src/prologue.js',
+  './src/story.js',
+  './src/vignette.js',
   './src/map.js',
   './src/palette.js',
   './src/particles.js',

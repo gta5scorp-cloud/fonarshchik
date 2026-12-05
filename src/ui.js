@@ -1,8 +1,11 @@
 // Screens and HUD drawn in pixel style on the low-res buffer: title, HUD, map, dialogue, shop, pause.
 import { drawText, textWidth } from './font.js';
-import { ROOMS, ZONE_NAMES } from './map.js';
+import { ZONE_NAMES } from './map.js';
 import { SHOP } from './dialogue.js';
 import { pipSprite } from './actors-art.js';
+import { MiniMap } from './minimap.js';
+import { MEMORIES, RESIDENTS, goal } from './story.js';
+import { drawVignette, VW, VH } from './vignette.js';
 
 const GOLD = [[255, 244, 190], [255, 160, 60]];
 const WHITE = [240, 236, 255];
@@ -10,7 +13,7 @@ const DIM = [190, 170, 230];
 const OUT = [20, 8, 34];
 const RED = [[255, 170, 170], [230, 70, 90]];
 const BTN = 15;
-const SPEAKER = { intro: 'СТАРЫЙ ФОНАРЩИК', lamplighterRoofs: 'СТАРЫЙ ФОНАРЩИК', lamplighterPink: 'СТАРЫЙ ФОНАРЩИК', dashGot: 'ГОЛОС ФОНАРЯ', pinkGot: 'ГОЛОС ФОНАРЯ' };
+const SPEAKER = { intro: 'ФОНАРЩИК ФОМА', lamplighterRoofs: 'ФОНАРЩИК ФОМА', lamplighterPink: 'ФОНАРЩИК ФОМА', dashGot: 'ГОЛОС ФОНАРЯ', pinkGot: 'ГОЛОС ФОНАРЯ' };
 
 function panel(ctx, x, y, w, h, hot = false) {
   x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
@@ -140,9 +143,18 @@ export class UI {
     if (mode === 'paused') {
       if (inside(b.sound)) return 'sound';
       if (inside(R.menu)) return 'menu';
+      if (inside(R.journal)) return 'journal';
       return 'resume';
     }
-    if (mode === 'map') return 'close';
+    if (mode === 'memory') return 'mem-next';
+    if (mode === 'journal') {
+      for (let i = 0; i < MEMORIES.length; i++) if (inside(R['mem-' + i])) return 'mem-' + i;
+      return inside(R.back) ? 'resume' : null;
+    }
+    if (mode === 'map') {
+      for (const k of ['zoom-in', 'zoom-out', 'legend', 'close']) if (inside(R[k])) return k;
+      return null;
+    }
     if (mode === 'dialogue') return 'advance';
     if (mode === 'shop') {
       for (const it of SHOP) if (inside(R['buy-' + it.id])) return 'buy-' + it.id;
@@ -155,7 +167,8 @@ export class UI {
     const cx = Math.floor(view.w / 2), top = view.safeTop || 0, bot = view.h - (view.safeBot || 0);
     this.rects = {};
     if (mode === 'title') return this.title(ctx, view, t, s, cx, top, bot);
-    const g = s.game;
+    if (mode === 'prologue') return;
+    const g = s.game; s.mode = mode;
     this.hud(ctx, view, t, s, g, top, bot, cx);
     if (mode === 'play') this.controls(ctx, view, t, s, g);
     if (mode === 'paused') {
@@ -163,12 +176,18 @@ export class UI {
       const y = Math.floor(view.h * 0.32);
       drawText(ctx, 'ПАУЗА', cx, y, { scale: 3, color: GOLD, outline: OUT, align: 'center' });
       drawText(ctx, 'КОСНИСЬ, ЧТОБЫ ПРОДОЛЖИТЬ', cx, y + 32, { color: WHITE, outline: OUT, align: 'center' });
-      this.rects.menu = button(ctx, 'В МЕНЮ', cx, y + 56);
+      const gl = goal(g);
+      drawText(ctx, 'ЦЕЛЬ', cx, y + 54, { color: GOLD, outline: OUT, align: 'center' });
+      gl.forEach((l, i) => drawText(ctx, l, cx, y + 66 + i * 10, { color: DIM, outline: OUT, align: 'center' }));
+      this.rects.journal = button(ctx, 'ДНЕВНИК', cx, y + 96, 1, true);
+      this.rects.menu = button(ctx, 'В МЕНЮ', cx, y + 124);
       this.soundButton(ctx, view, s.muted);
     }
     if (mode === 'map') this.map(ctx, view, t, g, top, bot, cx);
     if (mode === 'dialogue') this.dialogue(ctx, view, t, g.dialogue, bot, cx);
     if (mode === 'shop') this.shop(ctx, view, t, s, g, cx);
+    if (mode === 'memory') this.memory(ctx, view, t, s.memory, top, bot, cx);
+    if (mode === 'journal') this.journal(ctx, view, t, g, top, bot, cx);
   }
 
   soundButton(ctx, view, muted) {
@@ -211,7 +230,7 @@ export class UI {
     const b = this.buttons(view);
     for (const k of ['map', 'pause']) { const [x, y] = b[k]; panel(ctx, x, y, BTN, BTN); wrapIcon(ctx, x, y, k); }
     // zone / room banner
-    if (s.banner && s.banner.t < 3.2) {
+    if (s.banner && s.banner.t < 3.2 && (s.mode === 'play' || s.mode === 'dialogue')) {
       const a = Math.min(1, s.banner.t / 0.4, (3.2 - s.banner.t) / 0.6);
       if (a > 0.15) {
         const y = Math.floor(view.h * 0.22) + top;
@@ -237,7 +256,7 @@ export class UI {
     if (!d) return;
     const w = Math.min(view.w - 12, 250), h = 46, x = cx - w / 2, y = bot - h - 8;
     panel(ctx, x, y, w, h, true);
-    const who = SPEAKER[d.key];
+    const who = d.who || SPEAKER[d.key];
     if (who) { const ww = textWidth(who) + 10; panel(ctx, x + 6, y - 8, ww, 13); drawText(ctx, who, x + 11, y - 5, { color: GOLD, align: 'left' }); }
     const lines = d.lines[d.i].split('\n');
     lines.forEach((l, i) => drawText(ctx, l, cx, y + 12 + i * 11, { color: WHITE, align: 'center' }));
@@ -272,53 +291,58 @@ export class UI {
     this.rects.leave = button(ctx, 'УЙТИ', cx, y + h - 24);
   }
 
+  // a memory of the Lighthouse: a framed little scene and its lines, page by page
+  memory(ctx, view, t, m, top, bot, cx) {
+    if (!m) return;
+    const M = MEMORIES[m.idx];
+    ctx.fillStyle = 'rgba(6,3,16,0.93)'; ctx.fillRect(0, 0, view.w, view.h);
+    const y0 = Math.floor(view.h * 0.2);
+    drawText(ctx, 'ВОСПОМИНАНИЕ МАЯКА', cx, y0, { color: [[255, 244, 190], [255, 160, 60]], outline: OUT, align: 'center' });
+    drawText(ctx, (m.idx + 1) + ' ИЗ ' + MEMORIES.length, cx, y0 + 12, { color: [150, 120, 200], align: 'center' });
+    const vx = Math.round(cx - VW / 2), vy = y0 + 28;
+    ctx.fillStyle = 'rgb(220,150,70)'; ctx.fillRect(vx - 3, vy - 3, VW + 6, VH + 6);
+    ctx.fillStyle = 'rgb(40,20,30)'; ctx.fillRect(vx - 2, vy - 2, VW + 4, VH + 4);
+    ctx.drawImage(drawVignette(M.art, t), vx, vy);
+    const a = Math.min(1, m.t * 2);
+    const lines = M.lines[m.page].split('\n');
+    lines.forEach((l, i) => drawText(ctx, l, cx, vy + VH + 18 + i * 12, { color: a > 0.6 ? [245, 236, 220] : [120, 110, 130], outline: OUT, align: 'center' }));
+    if (Math.sin(t * 5) > 0) drawText(ctx, m.page + 1 < M.lines.length ? 'ДАЛЬШЕ' : 'ЗАКРЫТЬ', cx, vy + VH + 52, { color: [190, 150, 90], align: 'center' });
+  }
+
+  journal(ctx, view, t, g, top, bot, cx) {
+    ctx.fillStyle = 'rgba(8,4,20,0.95)'; ctx.fillRect(0, 0, view.w, view.h);
+    let y = top + 12;
+    drawText(ctx, 'ДНЕВНИК', cx, y, { scale: 2, color: GOLD, outline: OUT, align: 'center' }); y += 24;
+    drawText(ctx, 'ЦЕЛЬ', cx, y, { color: GOLD, align: 'center' }); y += 11;
+    for (const l of goal(g)) { drawText(ctx, l, cx, y, { color: WHITE, align: 'center' }); y += 10; }
+    y += 8;
+    drawText(ctx, 'ВОСПОМИНАНИЯ МАЯКА', cx, y, { color: GOLD, align: 'center' }); y += 13;
+    const w = Math.min(view.w - 16, 250), x = cx - w / 2;
+    MEMORIES.forEach((M, i) => {
+      const have = g.memories.has(M.id);
+      if (have) {
+        panel(ctx, x, y - 3, w, 13);
+        const first = M.lines[0].split('\n')[0];
+        drawText(ctx, (i + 1) + '. ' + first, x + 6, y, { color: WHITE, align: 'left' });
+        this.rects['mem-' + i] = [x, y - 3, w, 13];
+      } else drawText(ctx, (i + 1) + '. ? ? ?', x + 6, y, { color: [90, 80, 120], align: 'left' });
+      y += 15;
+    });
+    y += 6;
+    drawText(ctx, 'ЖИТЕЛИ  ' + g.woke.size + '/' + RESIDENTS.length, cx, y, { color: GOLD, align: 'center' }); y += 13;
+    RESIDENTS.forEach((R, i) => {
+      const col = i % 2, xx = col ? cx + 4 : x + 4;
+      const woke = g.woke.has(R.id);
+      drawText(ctx, woke ? R.name : '? ? ?', xx, y, { color: woke ? [180, 230, 255] : [90, 80, 120], align: 'left' });
+      if (col) y += 11;
+    });
+    this.rects.back = button(ctx, 'НАЗАД', cx, bot - 30);
+  }
+
   map(ctx, view, t, g, top, bot, cx) {
-    ctx.fillStyle = 'rgba(10,6,24,0.94)'; ctx.fillRect(0, 0, view.w, view.h);
-    drawText(ctx, 'КАРТА', cx, top + 8, { scale: 2, color: GOLD, outline: OUT, align: 'center' });
-    const cols = 8, rows = 10, cyTop = 4; // cells cx 0..7, cy 4..-5
-    const cw = Math.floor(Math.min((view.w - 24) / cols, (bot - top - 70) / rows * 1.1)), ch = Math.floor(cw / 1.1);
-    const ox = Math.floor(cx - cw * cols / 2), oy = top + 30;
-    const rect = (r) => [ox + r.cx * cw, oy + (cyTop - (r.cy + r.h - 1)) * ch, r.w * cw, r.h * ch];
+    if (!this.minimap || this.minimap.world !== g.world) this.minimap = new MiniMap(g.world);
     const SECRET = new Set(['cat-secret1', 'cat-secret2', 'cat-cocoon', 'roof-dovecote', 'roof-attic', 'roof-cliff', 'roof-clock']);
-    const known = (r) => g.visited.has(r.id) || (!SECRET.has(r.id) && ((g.knownMap && r.zone === 'catacombs') || (g.knownRoofs && r.zone === 'roofs')));
-    const COL = { hub: [[110, 70, 40], [240, 170, 80]], catacombs: [[60, 40, 100], [170, 120, 240]], roofs: [[30, 84, 80], [110, 230, 200]] };
-    const cur = g.room && g.room.id;
-    // connections first (doors on shared borders)
-    for (const r of ROOMS) for (const e of r.exits || []) {
-      const o = ROOMS.find(q => q.id === e.to);
-      if (!(g.visited.has(r.id) || g.visited.has(o.id)) || !(known(r) && known(o))) continue;
-      const [ax, ay, aw, ah] = rect(r), [bx, by, bw, bh] = rect(o);
-      let dx, dy, horiz;
-      if (ax + aw === bx || bx + bw === ax) { horiz = true; dx = ax + aw === bx ? bx : ax; dy = Math.round((Math.max(ay, by) + Math.min(ay + ah, by + bh)) / 2); }
-      else { horiz = false; dy = ay + ah === by ? by : ay; dx = Math.round((Math.max(ax, bx) + Math.min(ax + aw, bx + bw)) / 2); }
-      const need = { dash: 'dash', wind: 'dash', flame: 'pink' }[e.gate];
-      const gate = need && !g.player.abilities.has(need);
-      ctx.fillStyle = !gate ? 'rgb(230,220,250)' : e.gate === 'flame' ? 'rgb(240,90,170)' : e.gate === 'wind' ? 'rgb(170,200,255)' : 'rgb(190,120,60)';
-      if (horiz) ctx.fillRect(dx - 3, dy - 1, 6, 3); else ctx.fillRect(dx - 1, dy - 3, 3, 6);
-    }
-    for (const r of ROOMS) {
-      if (!known(r)) continue;
-      const [x, y, w, h] = rect(r), vis = g.visited.has(r.id), c = COL[r.zone];
-      ctx.fillStyle = `rgb(${c[1].join()})`;
-      if (vis) {
-        ctx.fillRect(x + 2, y + 2, w - 4, h - 4);
-        ctx.fillStyle = `rgb(${c[0].join()})`; ctx.fillRect(x + 3, y + 3, w - 6, h - 6);
-      } else { // known from the bought map: outline only
-        ctx.fillRect(x + 2, y + 2, w - 4, 1); ctx.fillRect(x + 2, y + h - 3, w - 4, 1); ctx.fillRect(x + 2, y + 2, 1, h - 4); ctx.fillRect(x + w - 3, y + 2, 1, h - 4);
-      }
-      if (r.id === cur && Math.sin(t * 8) > -0.2) { ctx.fillStyle = 'rgb(255,250,220)'; ctx.fillRect(x + 2, y + 2, w - 4, 1); ctx.fillRect(x + 2, y + h - 3, w - 4, 1); ctx.fillRect(x + 2, y + 2, 1, h - 4); ctx.fillRect(x + w - 3, y + 2, 1, h - 4); }
-      const c0 = r.content || {};
-      if (vis && c0.great) { const lit = g.world.lanterns.find(l => l.id === c0.great); ctx.fillStyle = lit && lit.lit ? 'rgb(255,220,100)' : 'rgb(120,100,80)'; ctx.fillRect(x + w / 2 - 1, y + h / 2 - 3, 3, 5); ctx.fillStyle = 'rgb(255,255,230)'; if (lit && lit.lit) ctx.fillRect(x + w / 2, y + h / 2 - 2, 1, 2); }
-      if (vis && c0.npc) { ctx.fillStyle = 'rgb(80,200,200)'; ctx.fillRect(x + w / 2 + 6, y + h / 2 - 2, 3, 4); ctx.fillStyle = 'rgb(240,200,160)'; ctx.fillRect(x + w / 2 + 6, y + h / 2 - 4, 3, 2); }
-      if (vis && c0.boss && g[c0.boss]) { ctx.fillStyle = 'rgb(255,80,170)'; ctx.fillRect(x + w / 2 - 2, y + h / 2 + 6, 5, 3); ctx.fillRect(x + w / 2 - 3, y + h / 2 + 5, 1, 1); ctx.fillRect(x + w / 2 + 3, y + h / 2 + 5, 1, 1); }
-      if (vis && (c0.items || []).some(([, id]) => !g.collected.has(id))) { ctx.fillStyle = Math.sin(t * 5) > 0 ? 'rgb(255,140,60)' : 'rgb(255,230,150)'; ctx.fillRect(x + w / 2 - 1, y + h / 2 - 1, 3, 3); }
-    }
-    if (g.bundle) { // where the sparks were lost
-      const r = g.world.roomAt(Math.floor(g.bundle.x / 8), -Math.floor(g.bundle.y / 8) - 1);
-      if (r) { const [x, y, w, h] = rect(ROOMS.find(q => q.id === r.id)); if (Math.sin(t * 6) > 0) { ctx.fillStyle = 'rgb(255,200,90)'; ctx.fillRect(x + 4, y + 4, 2, 2); } }
-    }
-    const z = g.room ? ZONE_NAMES[g.room.zone] + ': ' + g.room.name : '';
-    drawText(ctx, z, cx, bot - 26, { color: WHITE, outline: OUT, align: 'center' });
-    drawText(ctx, 'КОСНИСЬ, ЧТОБЫ ЗАКРЫТЬ', cx, bot - 14, { color: DIM, outline: OUT, align: 'center' });
+    const known = (r) => g.visited.has(r.id) ? 'visited' : (!SECRET.has(r.id) && ((g.knownMap && r.zone === 'catacombs') || (g.knownRoofs && r.zone === 'roofs'))) ? 'known' : null;
+    Object.assign(this.rects, this.minimap.draw(ctx, view, t, g, top, bot, known));
   }
 }

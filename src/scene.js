@@ -22,7 +22,14 @@ export class SceneRenderer {
 
   resize(w, h) {
     this.scene.width = this.mask.width = w; this.scene.height = this.mask.height = h;
-    this.bg.resize(w, h);
+  }
+
+  // The sky panorama is drawn separately (drawBackground) straight onto the device canvas, so ctx
+  // here is a transparent buffer holding only the world, its light and effects.
+  drawBackground(ctx, camF, view, t, scale, dt, altitude, progress) {
+    this.bg.resize(view.w, view.h);
+    if (progress) this.bg.setProgress(progress);
+    this.bg.draw(ctx, camF, t, altitude, scale, dt);
   }
 
   // state: { player:{x,y,hp?} | null, wind, lights:[{x,y,rgb,r,noMap?}],
@@ -39,7 +46,6 @@ export class SceneRenderer {
     ps.update(dt, wind);
 
     const outdoors = -(cam.y + view.h * 0.5) / 8 > 2;
-    this.bg.draw(ctx, cam, t, state.altitude || 0);
     sc.clearRect(0, 0, view.w, view.h);
     drawTiles(sc, this.cache, cam, view, 'wall');
     drawTiles(sc, this.cache, cam, view, 'front');
@@ -62,6 +68,6 @@ export class SceneRenderer {
     ps.draw(ctx, cam, 'emit');
     if (state.drawEmit) state.drawEmit(ctx, cam, t);
     if (state.player) drawFirefly(ctx, state.player.x - cam.x, state.player.y - cam.y, t, prgb || undefined);
-    if (outdoors) this.bg.drawForeground(ctx, cam);
+    if (outdoors && this.bg.fg) this.bg.drawForeground(ctx, cam);
   }
 }
