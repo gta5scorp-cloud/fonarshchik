@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const [secs = '60', shots = ''] = process.argv.slice(2);
+const [secs = '60', shots = '', from = ''] = process.argv.slice(2); // from: a room id to start at
 const port = 8000 + Math.floor(Math.random() * 900);
 const srv = spawn('python3', ['-m', 'http.server', String(port)], { cwd: root, stdio: 'ignore' });
 await new Promise(r => setTimeout(r, 600));
@@ -16,13 +16,13 @@ try {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e.stack || e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto(`http://localhost:${port}/index.html?nosw&nosave&play&dash`);
+  await page.goto(`http://localhost:${port}/index.html?nosw&nosave&play&dash&pink${from ? '&room=' + from : ''}`);
   await page.waitForTimeout(800);
-  await page.evaluate(() => {
+  await page.evaluate((from) => {
     const F = window.__fonar, TS = 8;
-    const order = ['hub-street', 'hub-alley-w', 'cat-shaft', 'cat-flooded', 'cat-grotto', 'cat-crypt', 'cat-bones', 'cat-spitters', 'cat-secret1', 'cat-tunnels', 'cat-secret2', 'cat-deep', 'cat-preboss', 'cat-dead', 'cat-boss', 'hub-roofs', 'roofs-gate'];
-    const st = window.__bot = { i: 0, visited: [], frames: 0, path: null, repath: 0 };
-    const pass = (w, x, y) => { const t = w.get(x, y); return t === 0 || t === 9 || t === 10; };
+    const order = ['hub-street', 'hub-alley-w', 'cat-shaft', 'cat-flooded', 'cat-grotto', 'cat-crypt', 'cat-bones', 'cat-spitters', 'cat-secret1', 'cat-tunnels', 'cat-secret2', 'cat-deep', 'cat-preboss', 'cat-dead', 'cat-boss', 'cat-cocoon', 'hub-roofs', 'roofs-gate', 'roof-entry', 'roof-slope', 'roof-market', 'roof-clock', 'roof-laundry', 'roof-cliff', 'roof-dovecote', 'roof-bridge', 'roof-chimneys', 'roof-vanes', 'roof-belfry', 'roof-arena', 'roof-attic'];
+    const st = window.__bot = { i: from ? Math.max(0, order.indexOf(from)) : 0, visited: [], frames: 0, path: null, repath: 0 };
+    const pass = (w, x, y) => { const t = w.get(x, y); return t === 0 || t === 9 || t === 10 || t === 14 || t === 15; };
     const clear = (w, x, y) => pass(w, x, y) && pass(w, x + 1, y) && pass(w, x - 1, y) && pass(w, x, y + 1) && pass(w, x, y - 1);
     function bfs(w, sx, sy, room, ok = clear) {
       const key = (x, y) => (y - w.yMin) * w.W + x, prev = new Map([[key(sx, sy), -1]]), q = [[sx, sy]];
@@ -56,9 +56,9 @@ try {
       if (!F.joy.active) F.joy.down(60, 500, 'bot'); // push the stick toward the waypoint
       F.joy.move(60 + dx / d * 30, 500 + dy / d * 30, 'bot');
       const plank = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => g.world.get(tx + dx * 2, ty + dy * 2) === 10);
-      if (plank && Math.random() < 0.3) g.player.dash(wx * TS - p.x, -(wy + 1) * TS - p.y);
+      if ((plank || (p.inWind && p.inWind.wall)) && Math.random() < 0.3) g.player.dash(wx * TS - p.x, -(wy + 1) * TS - p.y);
     }, 100);
-  });
+  }, from);
   const t0 = Date.now(); let lastShot = 0, n = 0;
   while (Date.now() - t0 < +secs * 1000) {
     await page.waitForTimeout(1000);

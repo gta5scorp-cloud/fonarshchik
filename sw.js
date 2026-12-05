@@ -1,5 +1,5 @@
 // Offline cache: everything the game needs. Bump VERSION on every release.
-const VERSION = 'fonar-v6';
+const VERSION = 'fonar-v7';
 const FILES = [
   './',
   './index.html',
@@ -23,6 +23,7 @@ const FILES = [
   './src/palette.js',
   './src/particles.js',
   './src/player.js',
+  './src/raven.js',
   './src/render.js',
   './src/rng.js',
   './src/save.js',
@@ -33,6 +34,7 @@ const FILES = [
   './src/view.js',
   './src/world.js',
   './src/zones/hub.js',
+  './src/zones/roofs.js',
   './src/zones/catacombs.js',
 ];
 self.addEventListener('install', (e) => {

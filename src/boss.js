@@ -6,7 +6,7 @@ const TS = 8, TELL = 0.7;
 
 export class SpiderBoss {
   constructor(arena) {
-    this.arena = arena;
+    this.arena = arena; this.kind = 'spider';
     this.maxHp = 60; this.hp = 60; this.r = 12; this.sparks = 20;
     this.alive = true; this.active = false; this.defeated = false;
     this.x = (arena.x0 + arena.x1 + 1) / 2 * TS;
@@ -24,6 +24,8 @@ export class SpiderBoss {
     if (!this.active && this.hp > 0) this.active = true;
     this.hp = Math.max(0, this.hp - dmg); this.flash = 0.08;
   }
+
+  reset() { this.hp = this.maxHp; this.active = false; this._closed = false; this.state = 'wait'; this.timer = 1.5; this.y = this.hangY; }
 
   _emit(type, name) { if (this.onEvent) this.onEvent(type, name); }
 

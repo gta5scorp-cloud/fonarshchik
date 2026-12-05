@@ -1,5 +1,5 @@
 // Нижний город: a night street of plaster houses on cobbles, terraces and bridges above,
-// a sealed cave in the right cliff (the way to the rooftops district, closed in this slice).
+// a cave in the right cliff with the open gate to the rooftops district.
 import { TILE, WALL, GROUND_TOP, LANTERN_COLORS, isSolid } from '../world.js';
 import { fbm } from '../rng.js';
 
@@ -96,6 +96,8 @@ function sealedCave(w, r, rng, decor) {
     if (y === cy1 && edge > 0.5) continue;
     w.fg[w.idx(x, y)] = TILE.AIR;
   }
+  // the passage on through the open gate, toward the rooftops
+  for (let y = r.doorY; y < r.doorY + 5; y++) for (let x = r.x1 - 8; x <= r.x1; x++) w.fg[w.idx(x, y)] = TILE.AIR;
   decor('sealdoor', r.x1 - 7, cy0, { h: 8 });
   decor('sign', r.x1 - 12, cy0 + 2, { side: 1, text: 'rooftops' });
   r.anchor = { x: Math.floor((r.x0 + r.x1) / 2), y: cy0 + 3 };

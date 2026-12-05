@@ -9,6 +9,7 @@ const STATS = {
   flyer: { hp: 3, r: 4, sparks: 3 },
   crawler: { hp: 4, r: 4, sparks: 3 },
   spitter: { hp: 5, r: 5, sparks: 4 },
+  moth: { hp: 1, r: 3, sparks: 1 },
 };
 
 export function makeEnemy(kind, x, y) {
@@ -41,6 +42,20 @@ export function updateEnemy(e, dt, ctx) {
     const nx = e.x + e.vx * dt, ny = e.y + e.vy * dt;
     if (!solidAt(world, nx, e.y)) e.x = nx; else e.vx *= -0.5;
     if (!solidAt(world, e.x, ny)) e.y = ny; else e.vy *= -0.5;
+    contact(e, player);
+  } else if (e.kind === 'moth') {
+    // drawn to the light: flutters in a loose cloud around the flame, jittering, slower than it
+    const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    const ph = e.t * 3.1 + e.hx * 0.37;
+    let tx, ty;
+    if (d < 84 && !player.dead) {
+      const orbit = d < 26 ? -0.6 : 1; // circle in close, then dart
+      tx = dx / d * 52 * orbit + Math.cos(ph) * 40; ty = dy / d * 52 * orbit + Math.sin(ph * 1.3) * 40;
+    } else { tx = (e.hx + Math.sin(ph * 0.5) * 14 - e.x) * 1.4 + Math.cos(ph) * 20; ty = (e.hy + Math.cos(ph * 0.4) * 10 - e.y) * 1.4 + Math.sin(ph * 1.7) * 20; }
+    e.vx += (tx - e.vx) * Math.min(1, dt * 4) + e.kx; e.vy += (ty - e.vy) * Math.min(1, dt * 4) + e.ky; e.kx = e.ky = 0;
+    const nx = e.x + e.vx * dt, ny = e.y + e.vy * dt;
+    if (!solidAt(world, nx, e.y)) e.x = nx; else e.vx *= -0.6;
+    if (!solidAt(world, e.x, ny)) e.y = ny; else e.vy *= -0.6;
     contact(e, player);
   } else if (e.kind === 'crawler') {
     e.prog += dt * 2.2; // tiles per second

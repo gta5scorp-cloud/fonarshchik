@@ -96,6 +96,8 @@ export class Sound {
       case 'buy': this._tone(1046.5, 'sine', t, 0.3, 0.08); this._tone(1318.5, 'sine', t + 0.08, 0.5, 0.08); break;
       case 'deny': this._tone(180, 'square', t, 0.15, 0.05); break;
       case 'talk': this._tone(380 + Math.random() * 140, 'square', t, 0.04, 0.025); break;
+      case 'caw': this._sweep(720, 380, 'sawtooth', t, 0.22, 0.09); this._sweep(680, 330, 'sawtooth', t + 0.26, 0.28, 0.08); this._noise(t, 0.5, 0.08, 1400, 2); break;
+      case 'burn': this._noise(t, 0.18, 0.07, 2200, 1.5, 'bandpass', 900); break;
       case 'ui': this._tone(880, 'sine', t, 0.08, 0.05); break;
     }
   }
@@ -130,6 +132,7 @@ export class Sound {
       this.beds = {
         hub: this._bed([[130.81, -4], [196, 3], [261.63, 6], [329.63, -2]], 'triangle', 900, 0.05),
         catacombs: this._bed([[55, 0], [82.41, 4], [110, -3], [130.81, 5]], 'sawtooth', 260, 0.06),
+        roofs: this._bed([[146.83, -3], [220, 4], [277.18, -6], [329.63, 3], [440, 0]], 'sine', 1400, 0.05), // airy D lydian
         boss: this._bed([[73.42, 0], [77.78, 6], [110, -5], [146.83, 3]], 'sawtooth', 700, 0),
       };
       const tick = () => { // hub twinkles, catacomb drips
@@ -137,6 +140,7 @@ export class Sound {
         const t = this.ac.currentTime;
         if (this.cur === 'hub') this._tone(NOTES[Math.floor(Math.random() * NOTES.length)] * 2, 'sine', t, 1.5, 0.025);
         else if (this.cur === 'catacombs') { const f = 1200 + Math.random() * 900; this._sweep(f, f * 1.8, 'sine', t, 0.12, 0.04); }
+        else if (this.cur === 'roofs') { if (Math.random() < 0.4) this.wind(); else this._tone([587.33, 659.25, 739.99, 880, 987.77][Math.floor(Math.random() * 5)] * 2, 'sine', t, 2.2, 0.02); }
         setTimeout(tick, 1200 + Math.random() * 2600);
       };
       setTimeout(tick, 1500);

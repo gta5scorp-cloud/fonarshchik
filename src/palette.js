@@ -25,6 +25,11 @@ export const RAMPS = {
   plank:   ramp('#1e0f0a', '#3a1d12', '#5a2f1a', '#7c4524', '#9e5e30', '#c07d44'),
   wCrypt:  ramp('#0b0a14', '#14121f', '#1e1a2c', '#28233a', '#332c48'),
   water:   ramp('#06142a', '#0a2a4a', '#0f4466', '#17658a', '#2a8fb0', '#5cc4d8', '#b0f0f4'),
+  slate:   ramp('#0c0f1e', '#161c33', '#212b4a', '#2f3d63', '#41547e', '#5d74a0', '#8aa2c8'),
+  copper:  ramp('#0b2420', '#123a33', '#1b5a4b', '#277a5e', '#3aa07a', '#62c79a', '#a8f0c8'), // verdigris
+  thorn:   ramp('#12061a', '#25092c', '#3d1240', '#5a1d55', '#83306e', '#c04d8e', '#ff8ac0'),
+  web:     ramp('#3a3450', '#5c5678', '#8a84a8', '#b8b2d4', '#e8e4f8'),
+  wAttic:  ramp('#100a10', '#1b1118', '#281a20', '#352329', '#432d31'),
   plasterC: ramp('#2a2150', '#3b3170', '#52478f', '#6c62aa', '#8a82c2', '#aea8da'), // lavender
 };
 

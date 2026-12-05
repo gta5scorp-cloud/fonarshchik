@@ -101,7 +101,8 @@ export class Lighting {
       const y = top - row;
       for (let col = 0; col < w; col++) {
         const x = left + col;
-        if (y >= 0 && world.get(x, y) === 0 && world.getWall(x, y) === WALL.NONE) M.addSource(col, row, MOON);
+        const k = world.get(x, y);
+        if (y >= 0 && (k === 0 || k === TILE.VOID) && world.getWall(x, y) === WALL.NONE) M.addSource(col, row, MOON);
       }
     }
     const inWin = (x, y) => y <= top && y >= bot && x >= left && x <= right;
@@ -131,7 +132,7 @@ export class Lighting {
       if (!e.noMap) L.addSource(tx - left, top - ty, e.rgb);
       if (!e.noGlow) glows.push(e);
     }
-    const solid = (col, row) => isSolid(world.get(left + col, top - row));
+    const solid = (col, row) => { const k = world.get(left + col, top - row); return isSolid(k) && k !== TILE.VOID && k !== TILE.WEB && k !== TILE.THORN; };
     if (moonDirty) M.propagate(solid);
     L.propagate(solid, 1);
     // upload: total = moon*0.8 + points; wash = points only

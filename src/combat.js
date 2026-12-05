@@ -17,7 +17,8 @@ export class Combat {
   constructor(rng = Math.random) {
     this.rng = rng; this.shots = []; this.pickups = [];
     this.fireRate = 3.2; this.range = 56; this.damage = 1; this.cd = 0;
-    this.onHit = null; this.onKill = null; this.onFire = null; this.onPickup = null;
+    this.pink = false; // the pink flame: sparks set shadows alight (damage over time)
+    this.onHit = null; this.onKill = null; this.onFire = null; this.onPickup = null; this.onBurn = null;
   }
 
   spawnHostile(x, y, vx, vy, gravity = true) { this.shots.push({ x, y, vx, vy, t: 0, hostile: true, g: gravity }); }
@@ -29,6 +30,10 @@ export class Combat {
       this.pickups.push({ kind: 'spark', x: e.x, y: e.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 20, t: 0 });
     }
     if (this.rng() < 0.2) this.pickups.push({ kind: 'heal', x: e.x, y: e.y, vx: 0, vy: -30, t: 0 });
+  }
+
+  _killCheck(e) {
+    if (e.hp <= 0 && e.alive) { e.alive = false; if (!e.noDrop) this.drop(e); if (this.onKill) this.onKill(e); }
   }
 
   update(dt, player, enemies, world) {
@@ -43,7 +48,7 @@ export class Combat {
       }
       if (best) {
         const dx = best.x - player.x, dy = best.y - player.y, d = Math.hypot(dx, dy) || 1;
-        this.shots.push({ x: player.x, y: player.y, vx: dx / d * SHOT_SPEED, vy: dy / d * SHOT_SPEED, t: 0, hostile: false });
+        this.shots.push({ x: player.x, y: player.y, vx: dx / d * SHOT_SPEED, vy: dy / d * SHOT_SPEED, t: 0, hostile: false, pink: this.pink });
         this.cd = 1 / this.fireRate;
         if (this.onFire) this.onFire();
       } else this.cd = 0;
@@ -66,14 +71,26 @@ export class Combat {
             if (!e.alive || e.hidden) continue;
             if (Math.hypot(e.x - s.x, e.y - s.y) < (e.r || 4) + 1) {
               if (e.onHit) e.onHit(this.damage, s); else { e.hp -= this.damage; e.flash = 0.1; e.kx = s.vx / SHOT_SPEED * 40; e.ky = s.vy / SHOT_SPEED * 40; }
+              if (s.pink) e.burn = 2.4;
               if (this.onHit) this.onHit(e, s);
-              if (e.hp <= 0 && e.alive) { e.alive = false; if (!e.noDrop) this.drop(e); if (this.onKill) this.onKill(e); }
+              this._killCheck(e);
               dead = true; break;
             }
           }
         }
       }
       if (dead) { this.lastDead = s; this.shots.splice(i, 1); }
+    }
+    // burning shadows lose a point every 0.6 s while the fire lasts
+    for (const e of enemies) {
+      if (!(e.burn > 0) || !e.alive) continue;
+      e.burn -= dt; e.burnT = (e.burnT || 0) + dt;
+      if (e.burnT >= 0.6) {
+        e.burnT = 0;
+        if (e.onHit) e.onHit(1); else { e.hp -= 1; e.flash = 0.08; }
+        if (this.onBurn) this.onBurn(e);
+        this._killCheck(e);
+      }
     }
     // drops: scatter, settle, then fly into the flame when close
     for (let i = this.pickups.length - 1; i >= 0; i--) {

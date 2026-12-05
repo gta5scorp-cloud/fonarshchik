@@ -69,6 +69,13 @@ export class Player {
       this.vx -= this.vx * k; this.vy -= this.vy * k;
       this.vy += Math.sin(this.time * 2.4) * 6 * dt;
     }
+    // wind: streams push the flame along, walls of wind throw it back; a dash cuts straight through
+    this.inWind = null;
+    const winds = world.windAt ? world.windAt(tx, ty) : null;
+    if (winds && this.dashT <= 0) for (const w of winds) {
+      this.vx += w.fx * dt; this.vy += w.fy * dt; this.inWind = w;
+      if (w.wall) { const cap = 160; this.vx = Math.max(-cap, Math.min(cap, this.vx)); this.vy = Math.max(-cap, Math.min(cap, this.vy)); }
+    }
     this._move(world, this.vx * dt, this.vy * dt);
 
     if (this.inWater) {

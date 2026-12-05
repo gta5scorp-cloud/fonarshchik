@@ -10,7 +10,7 @@ const DIM = [190, 170, 230];
 const OUT = [20, 8, 34];
 const RED = [[255, 170, 170], [230, 70, 90]];
 const BTN = 15;
-const SPEAKER = { intro: 'СТАРЫЙ ФОНАРЩИК', dashGot: 'ГОЛОС ФОНАРЯ' };
+const SPEAKER = { intro: 'СТАРЫЙ ФОНАРЩИК', lamplighterRoofs: 'СТАРЫЙ ФОНАРЩИК', lamplighterPink: 'СТАРЫЙ ФОНАРЩИК', dashGot: 'ГОЛОС ФОНАРЯ', pinkGot: 'ГОЛОС ФОНАРЯ' };
 
 function panel(ctx, x, y, w, h, hot = false) {
   x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
@@ -224,7 +224,7 @@ export class UI {
     const boss = g.boss;
     if (boss && boss.active && boss.alive) {
       const w = Math.min(180, view.w - 40), x = cx - w / 2, y = bot - 16;
-      drawText(ctx, 'ПАУЧИХА-ТЕНЬ', cx, y - 10, { color: [[255, 170, 230], [200, 80, 200]], outline: OUT, align: 'center' });
+      drawText(ctx, boss.title || 'ПАУЧИХА-ТЕНЬ', cx, y - 10, { color: [[255, 170, 230], [200, 80, 200]], outline: OUT, align: 'center' });
       ctx.fillStyle = 'rgb(20,8,30)'; ctx.fillRect(x - 1, y - 1, w + 2, 6);
       ctx.fillStyle = 'rgb(60,20,60)'; ctx.fillRect(x, y, w, 4);
       const f = Math.round(w * boss.hp / boss.maxHp);
@@ -250,7 +250,7 @@ export class UI {
 
   shop(ctx, view, t, s, g, cx) {
     ctx.fillStyle = 'rgba(8,3,20,0.5)'; ctx.fillRect(0, 0, view.w, view.h);
-    const w = Math.min(view.w - 16, 230), h = 170, x = cx - w / 2, y = Math.floor(view.h * 0.5 - h / 2);
+    const w = Math.min(view.w - 16, 230), h = 80 + SHOP.length * 30, x = cx - w / 2, y = Math.floor(view.h * 0.5 - h / 2);
     panel(ctx, x, y, w, h, true);
     drawText(ctx, 'ЛАВКА ФОНАРЩИКА', cx, y + 8, { color: GOLD, align: 'center' });
     sparkIcon(ctx, cx - 14, y + 22, t);
@@ -268,19 +268,20 @@ export class UI {
         this.rects['buy-' + it.id] = [bx, iy, bw, 16];
       }
     });
-    if (s.shopMsg && s.shopMsg.t < 1.5) drawText(ctx, s.shopMsg.text, cx, y + 132, { color: s.shopMsg.ok ? GOLD : RED, align: 'center' });
+    if (s.shopMsg && s.shopMsg.t < 1.5) drawText(ctx, s.shopMsg.text, cx, y + 38 + SHOP.length * 30 - 4, { color: s.shopMsg.ok ? GOLD : RED, align: 'center' });
     this.rects.leave = button(ctx, 'УЙТИ', cx, y + h - 24);
   }
 
   map(ctx, view, t, g, top, bot, cx) {
     ctx.fillStyle = 'rgba(10,6,24,0.94)'; ctx.fillRect(0, 0, view.w, view.h);
     drawText(ctx, 'КАРТА', cx, top + 8, { scale: 2, color: GOLD, outline: OUT, align: 'center' });
-    const cols = 4, rows = 7, cyTop = 1; // cells cx 0..3, cy 1..-5
+    const cols = 8, rows = 10, cyTop = 4; // cells cx 0..7, cy 4..-5
     const cw = Math.floor(Math.min((view.w - 24) / cols, (bot - top - 70) / rows * 1.1)), ch = Math.floor(cw / 1.1);
     const ox = Math.floor(cx - cw * cols / 2), oy = top + 30;
     const rect = (r) => [ox + r.cx * cw, oy + (cyTop - (r.cy + r.h - 1)) * ch, r.w * cw, r.h * ch];
-    const known = (r) => g.visited.has(r.id) || (g.knownMap && r.zone === 'catacombs' && !r.id.includes('secret'));
-    const COL = { hub: [[110, 70, 40], [240, 170, 80]], catacombs: [[60, 40, 100], [170, 120, 240]] };
+    const SECRET = new Set(['cat-secret1', 'cat-secret2', 'cat-cocoon', 'roof-dovecote', 'roof-attic', 'roof-cliff', 'roof-clock']);
+    const known = (r) => g.visited.has(r.id) || (!SECRET.has(r.id) && ((g.knownMap && r.zone === 'catacombs') || (g.knownRoofs && r.zone === 'roofs')));
+    const COL = { hub: [[110, 70, 40], [240, 170, 80]], catacombs: [[60, 40, 100], [170, 120, 240]], roofs: [[30, 84, 80], [110, 230, 200]] };
     const cur = g.room && g.room.id;
     // connections first (doors on shared borders)
     for (const r of ROOMS) for (const e of r.exits || []) {
@@ -290,8 +291,9 @@ export class UI {
       let dx, dy, horiz;
       if (ax + aw === bx || bx + bw === ax) { horiz = true; dx = ax + aw === bx ? bx : ax; dy = Math.round((Math.max(ay, by) + Math.min(ay + ah, by + bh)) / 2); }
       else { horiz = false; dy = ay + ah === by ? by : ay; dx = Math.round((Math.max(ax, bx) + Math.min(ax + aw, bx + bw)) / 2); }
-      const gate = e.gate === 'dash' && !g.player.abilities.has('dash');
-      ctx.fillStyle = gate ? 'rgb(190,120,60)' : 'rgb(230,220,250)';
+      const need = { dash: 'dash', wind: 'dash', flame: 'pink' }[e.gate];
+      const gate = need && !g.player.abilities.has(need);
+      ctx.fillStyle = !gate ? 'rgb(230,220,250)' : e.gate === 'flame' ? 'rgb(240,90,170)' : e.gate === 'wind' ? 'rgb(170,200,255)' : 'rgb(190,120,60)';
       if (horiz) ctx.fillRect(dx - 3, dy - 1, 6, 3); else ctx.fillRect(dx - 1, dy - 3, 3, 6);
     }
     for (const r of ROOMS) {
@@ -308,7 +310,7 @@ export class UI {
       const c0 = r.content || {};
       if (vis && c0.great) { const lit = g.world.lanterns.find(l => l.id === c0.great); ctx.fillStyle = lit && lit.lit ? 'rgb(255,220,100)' : 'rgb(120,100,80)'; ctx.fillRect(x + w / 2 - 1, y + h / 2 - 3, 3, 5); ctx.fillStyle = 'rgb(255,255,230)'; if (lit && lit.lit) ctx.fillRect(x + w / 2, y + h / 2 - 2, 1, 2); }
       if (vis && c0.npc) { ctx.fillStyle = 'rgb(80,200,200)'; ctx.fillRect(x + w / 2 + 6, y + h / 2 - 2, 3, 4); ctx.fillStyle = 'rgb(240,200,160)'; ctx.fillRect(x + w / 2 + 6, y + h / 2 - 4, 3, 2); }
-      if (vis && c0.boss && g.boss) { ctx.fillStyle = 'rgb(255,80,170)'; ctx.fillRect(x + w / 2 - 2, y + h / 2 + 6, 5, 3); ctx.fillRect(x + w / 2 - 3, y + h / 2 + 5, 1, 1); ctx.fillRect(x + w / 2 + 3, y + h / 2 + 5, 1, 1); }
+      if (vis && c0.boss && g[c0.boss]) { ctx.fillStyle = 'rgb(255,80,170)'; ctx.fillRect(x + w / 2 - 2, y + h / 2 + 6, 5, 3); ctx.fillRect(x + w / 2 - 3, y + h / 2 + 5, 1, 1); ctx.fillRect(x + w / 2 + 3, y + h / 2 + 5, 1, 1); }
       if (vis && (c0.items || []).some(([, id]) => !g.collected.has(id))) { ctx.fillStyle = Math.sin(t * 5) > 0 ? 'rgb(255,140,60)' : 'rgb(255,230,150)'; ctx.fillRect(x + w / 2 - 1, y + h / 2 - 1, 3, 3); }
     }
     if (g.bundle) { // where the sparks were lost

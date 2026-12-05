@@ -106,6 +106,39 @@ MAT[TILE.ROOF_A] = { r: 'roofA', f: roofShade };
 MAT[TILE.ROOF_B] = { r: 'roofB', f: roofShade };
 MAT[TILE.ROOF_C] = { r: 'roofC', f: roofShade };
 
+MAT[TILE.SLATE] = { r: 'slate', f: (S, x, y) => roofShade(S + 70, x * 1.4 | 0, y) * 0.95 };
+// verdigris copper: standing seams every few pixels, mottled patina, bright worn edges
+MAT[TILE.COPPER] = {
+  r: 'copper', f: (S, x, y) => {
+    const ic = ((x % 5) + 5) % 5;
+    let v = 3 + (fbm(S + 72, x / 5, y / 4, 3) - 0.5) * 2.4;
+    if (ic === 0) v -= 1.4; else if (ic === 1) v += 0.9;
+    if (hash2(S + 73, x, y) > 0.96) v += 1.5;
+    return v;
+  }
+};
+// thorny vines: twisting stems with pink spikes; the gaps are see-through (v < 0)
+MAT[TILE.THORN] = {
+  r: 'thorn', holes: true, f: (S, x, y) => {
+    const a = Math.abs(((x + y + Math.sin(y * 0.6 + x * 0.1) * 3) % 7 + 7) % 7 - 3.5);
+    const b = Math.abs(((x - y + Math.sin(x * 0.5) * 3) % 9 + 9) % 9 - 4.5);
+    if (a < 1.1 || b < 1) return 2.7 + (a < 0.5 || b < 0.4 ? 1.3 : 0) + (fbm(S + 74, x / 3, y / 3, 2) - 0.5);
+    if (a < 2 && hash2(S + 75, x, y) > 0.66) return 6; // thorn tip
+    if (b < 1.8 && hash2(S + 76, x, y) > 0.8) return 4.6;
+    return hash2(S + 77, x >> 1, y >> 1) > 0.55 ? 0.6 : -1;
+  }
+};
+// thick cobweb: crossing silk strands over the dark, mostly see-through
+MAT[TILE.WEB] = {
+  r: 'web', holes: true, f: (S, x, y) => {
+    const s1 = ((x + y) % 6 + 6) % 6 === 0, s2 = ((x - y) % 7 + 7) % 7 === 0, s3 = ((y % 5) + 5) % 5 === 0 && hash2(S + 78, x >> 2, y) > 0.3;
+    if (s1 && s2) return 4.4;
+    if (s1 || s2) return 2.8 + hash2(S + 79, x, y);
+    if (s3) return 1.8;
+    return hash2(S + 80, x, y) > 0.93 ? 1 : -1;
+  }
+};
+
 const WMAT = {
   [WALL.STONE]: {
     r: 'wStone', f: (S, x, y) => {
@@ -143,6 +176,15 @@ const plaster = (S, x, y) => {
   if (hash2(S + 29, x, y) < 0.03) v -= 0.8;
   return v;
 };
+// attic passages: dark vertical boards with a heavy beam every few rows
+WMAT[WALL.ATTIC] = {
+  r: 'wAttic', f: (S, x, y) => {
+    const ir = ((y % 14) + 14) % 14, ic = ((x % 5) + 5) % 5;
+    if (ir < 3) return ir === 0 ? 3.6 : 2.6 - ir * 0.3;
+    if (ic === 4) return 0.3;
+    return 1.8 + (fbm(S + 81, x * 1.3, y / 9, 2) - 0.5) * 1.8 + (ic === 0 ? 0.5 : 0);
+  }
+};
 WMAT[WALL.PLASTER_A] = { r: 'plasterA', f: plaster };
 WMAT[WALL.PLASTER_B] = { r: 'plasterB', f: plaster };
 WMAT[WALL.PLASTER_C] = { r: 'plasterC', f: plaster };
@@ -160,7 +202,7 @@ export function renderChunk(world, cx, cy, createCanvas) {
     if (px < 0 || py < 0 || px >= W || py >= H) return;
     const i = (py * W + px) * 4; d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = a;
   };
-  const sol = (x, y) => isSolid(world.get(x, y));
+  const sol = (x, y) => { const k = world.get(x, y); return isSolid(k) && k !== TILE.VOID; };
   const hasWall = (x, y) => world.getWall(x, y) !== WALL.NONE;
 
   for (let y = base; y < base + CELL_H; y++) {
@@ -183,9 +225,9 @@ export function renderChunk(world, cx, cy, createCanvas) {
         }
       }
       // ---------- front layer ----------
-      if (isSolid(t)) {
+      if (isSolid(t) && t !== TILE.VOID) {
         const eu = !sol(x, y + 1), ed = !sol(x, y - 1), el = !sol(x - 1, y), er = !sol(x + 1, y);
-        const roof = t >= TILE.ROOF_A && t <= TILE.ROOF_C;
+        const roof = (t >= TILE.ROOF_A && t <= TILE.ROOF_C) || t === TILE.SLATE;
         const earthy = (k) => k === TILE.STONE || k === TILE.DIRT;
         const nb = [world.get(x - 1, y), world.get(x + 1, y), world.get(x, y + 1), world.get(x, y - 1)];
         const grass = t === TILE.DIRT && eu;
@@ -207,8 +249,9 @@ export function renderChunk(world, cx, cy, createCanvas) {
           if (eu && er) cd = Math.min(cd, 7 - lx + ly);
           if (ed && el) cd = Math.min(cd, lx + 7 - ly);
           if (ed && er) cd = Math.min(cd, 14 - lx - ly);
-          if (!roof && cd <= 1) continue;
+          if (!roof && cd <= 1 && !m.holes) continue;
           let v = m.f(S, gx, gy);
+          if (m.holes) { if (v >= 0) put(fd, lpx + lx, tyPx + ly, r[quant(v, r.length, gx, gy)]); continue; }
           if (eu) { if (ly === 0) v += 2; else if (ly === 1) v += 1; }
           if (el && lx === 0) v += 0.8;
           if (er && lx === 7) v -= 1.4;
@@ -267,6 +310,7 @@ export function renderChunk(world, cx, cy, createCanvas) {
     else if (d.kind === 'pedestal') drawPedestal(fctx, px, py, d);
     else if (d.kind === 'well') drawWell(fctx, px, py, d);
     else if (d.kind === 'sealdoor') drawSealDoor(wctx, px, py, d);
+    else if (d.kind === 'vane') drawVanePole(fctx, px, py, d);
   }
 
   // soft drop shadow of front tiles onto the walls (depth)
@@ -474,16 +518,46 @@ function drawWell(ctx, x, y, d) {
   for (let j = 0; j < 9; j++) px(ctx, x + (w >> 1), top - 15 + j, [120, 110, 140]);
 }
 
-// a huge sealed door with a glowing rune: the way to the rooftops, closed for now
+// the gate to the rooftops: a huge door standing open (the passage beyond is carved through);
+// the clock-tower door: shut, banded with brass, a stopped clock face above it
 function drawSealDoor(ctx, x, y, d) {
   const h = d.h * TS, w = 6 * TS, top = y - h + TS;
+  const inArch = (i, j) => !(j < w / 2 && Math.hypot(i - w / 2, j - w / 2) > w / 2);
+  if (!d.clock) {
+    // stone arch frame, dark passage inside, two leaves folded back against the jambs
+    for (let j = 0; j < h; j++) for (let i = -3; i < w + 3; i++) {
+      const outer = !(j < w / 2 + 3 && Math.hypot(i - w / 2, j - w / 2 - 3) > w / 2 + 3) && j >= -3;
+      if (!outer) continue;
+      if (inArch(i, j) && i >= 0 && i < w) {
+        const leaf = i < 5 || i >= w - 5;
+        const c = leaf ? RAMPS.wood[(i % 5 === 0 || i % 5 === 4) ? 1 : 2 + ((j >> 3) & 1)] : [10 + (j > h - 6 ? 6 : 0), 6, 18];
+        px(ctx, x + i, top + j, (j % 16 === 8 && leaf) ? [70, 60, 90] : c);
+      } else px(ctx, x + i, top + j, RAMPS.cobble[((i >> 2) + (j >> 2)) % 2 ? 3 : 4]);
+    }
+    for (let k = -2; k <= 2; k++) { px(ctx, x + 2, top + h / 2 + k, [255, 120, 200]); px(ctx, x + w - 3, top + h / 2 + k, [255, 120, 200]); }
+    return;
+  }
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    const arch = j < w / 2 && Math.hypot(i - w / 2, j - w / 2) > w / 2;
-    if (arch) continue;
+    if (!inArch(i, j)) continue;
     const plank = (i % 12 === 0) ? 1 : 2 + ((j >> 3) + (i >> 2)) % 2;
     let c = RAMPS.wood[plank];
-    if (j % 16 === 8 || i === 0 || i === w - 1) c = [60, 50, 80];
+    if (j % 16 === 8 || i === 0 || i === w - 1) c = [200, 150, 70];
     px(ctx, x + i, top + j, c);
   }
-  for (let k = -5; k <= 5; k++) { px(ctx, x + w / 2 + k, top + h / 2, [255, 120, 200]); px(ctx, x + w / 2, top + h / 2 + k, [255, 120, 200]); }
+  // clock face above the door
+  const cx = x + w / 2, cy = top - 8;
+  for (let j = -7; j <= 7; j++) for (let i = -7; i <= 7; i++) {
+    const r = Math.hypot(i, j); if (r > 7.2) continue;
+    px(ctx, cx + i, cy + j, r > 6 ? [200, 150, 70] : r > 5.2 ? [120, 84, 50] : [236, 226, 200]);
+  }
+  for (let k = 0; k < 5; k++) px(ctx, cx, cy - k, [40, 30, 40]);
+  for (let k = 0; k < 4; k++) px(ctx, cx + k, cy + (k >> 1), [40, 30, 40]);
+}
+
+// weathervane pole on a dome (the vane itself turns in drawDecor)
+function drawVanePole(ctx, x, y, d) {
+  const B = [[90, 64, 40], [200, 150, 70], [255, 220, 140]];
+  px(ctx, x + 3, y - d.h * TS + 8, B[0], 2, d.h * TS); px(ctx, x + 3, y - d.h * TS + 8, B[1], 1, d.h * TS);
+  px(ctx, x + 2, y + 5, B[1], 4, 2); px(ctx, x + 1, y - 2, B[2], 6, 1);
+  px(ctx, x + 3, y - d.h * TS + 6, B[2], 2, 2);
 }

@@ -11,6 +11,9 @@ export function parseSave(str) {
     const ok = t === 'array' ? Array.isArray(d[k]) : typeof d[k] === t;
     if (!ok) return null;
   }
+  // added with the rooftops: optional, older saves load without them
+  if (d.raven != null && typeof d.raven !== 'boolean') return null;
+  for (const k of ['burnt', 'seen']) if (d[k] != null && !Array.isArray(d[k])) return null;
   if (d.bundle != null && !(typeof d.bundle.x === 'number' && typeof d.bundle.y === 'number' && typeof d.bundle.amount === 'number')) return null;
   return d;
 }

@@ -1,13 +1,16 @@
 // Game state: world, flame, enemies, boss, lanterns, items, saves, death and the shop. No DOM.
-import { World, TILE, isSolid } from './world.js';
+import { World, TILE, isSolid, isBurnable } from './world.js';
 import { Player, tileOf } from './player.js';
 import { Combat } from './combat.js';
 import { makeEnemy, updateEnemy } from './enemies.js';
 import { SpiderBoss } from './boss.js';
+import { RavenBoss } from './raven.js';
+import { BOSSES } from './map.js';
 import { makeRng } from './rng.js';
 import { LINES, SHOP } from './dialogue.js';
 
-const TS = 8, TOUCH = 10, ACTIVE = 380;
+const TS = 8, TOUCH = 10, ACTIVE = 380, BURN_TIME = 0.32, SPREAD = 0.07;
+export const EMBER_RATE = 0.8; // shots/s added by each ember of power
 export const FLASH_R = 64, FLASH_DMG = 3, FLASH_CD = 4;
 const center = (o) => ({ x: o.x * TS + 4, y: -(o.y + 1) * TS + 4 });
 const key = (x, y) => x + ',' + y;
@@ -19,8 +22,9 @@ export class Game {
     this.rng = makeRng(seed + 404);
     this.combat = new Combat(makeRng(seed + 405));
     this.events = [];
-    this.visited = new Set(); this.collected = new Set(); this.bought = new Set(); this.broken = new Set();
-    this.shards = 0; this.met = false; this.knownMap = false; this.bundle = null; this.dialogue = null;
+    this.visited = new Set(); this.collected = new Set(); this.bought = new Set(); this.broken = new Set(); this.burnt = new Set();
+    this.fires = new Map(); // key -> {x, y, t}: thorn/web tiles burning away
+    this.shards = 0; this.met = false; this.knownMap = false; this.knownRoofs = false; this.bundle = null; this.dialogue = null;
     this.lastGreat = 'square'; this.seen = new Set(); this.room = null;
     const d = saveData;
     this.player = new Player(0, 0);
@@ -28,13 +32,32 @@ export class Game {
     this.player.onHurt = () => this.events.push({ type: 'hurt' });
     if (d) this._apply(d);
     this._placeAt(this.lastGreat);
-    const arena = this.world.byId['cat-boss'];
-    if (!(d && d.boss)) {
-      this.boss = new SpiderBoss({ x0: arena.x0, y0: arena.y0, x1: arena.x1, y1: arena.y1 });
-      this.boss.onDefeat = () => this._bossDefeated();
-      this.boss.onEvent = (type, name) => this.events.push({ type: 'boss', what: type, name });
-    } else this.boss = null;
+    const make = (id, Cls, dead) => {
+      if (dead) return null;
+      const a = this.world.byId[BOSSES[id].room], b = new Cls({ x0: a.x0, y0: a.y0, x1: a.x1, y1: a.y1 });
+      b.id = id; b.title = BOSSES[id].title;
+      b.onDefeat = () => this._bossDefeated(id);
+      b.onEvent = (type, name) => this.events.push({ type: 'boss', what: type, name, boss: id });
+      return b;
+    };
+    this.spider = make('spider', SpiderBoss, d && d.boss);
+    this.raven = make('raven', RavenBoss, d && d.raven);
     this._spawnEnemies();
+    this._powerUp();
+  }
+
+  get bosses() { return [this.spider, this.raven].filter(Boolean); }
+  // the boss that matters now: the one whose lair the flame is in, else the next one to beat
+  get boss() {
+    const bs = this.bosses;
+    return bs.find(b => b.active) || bs.find(b => this.room && BOSSES[b.id].room === this.room.id) || bs[0] || null;
+  }
+
+  // abilities and finds that change how the flame fights
+  _powerUp() {
+    const embers = [...this.collected].filter(id => id.startsWith('ember')).length;
+    this.combat.fireRate = 3.2 + embers * EMBER_RATE;
+    this.combat.pink = this.player.abilities.has('pink');
   }
 
   get sparks() { return this.player.sparks; }
@@ -49,12 +72,16 @@ export class Game {
     this.shards = d.shards; this.met = d.met; this.knownMap = d.knownMap; this.lastGreat = d.lastGreat;
     for (const i of d.items) this.collected.add(i);
     for (const b of d.bought) this.bought.add(b);
+    this.knownRoofs = this.bought.has('map-roofs');
     for (const v of d.visited) this.visited.add(v);
     const lit = new Set(d.lit);
     for (const l of this.world.lanterns) if (lit.has(key(l.x, l.y))) l.lit = true;
     for (const b of d.broken) { const [x, y] = b.split(',').map(Number); if (this.world.get(x, y) === TILE.PLANK) this.world.set(x, y, TILE.AIR); this.broken.add(b); }
+    for (const b of d.burnt || []) { const [x, y] = b.split(',').map(Number); if (isBurnable(this.world.get(x, y))) this.world.set(x, y, TILE.AIR); this.burnt.add(b); }
+    for (const s of d.seen || []) this.seen.add(s);
     this.bundle = d.bundle || null;
-    if (d.boss) { const a = this.world.lanterns.find(l => l.id === 'arena'); a.locked = false; a.lit = true; }
+    if (d.boss) { const a = this._great('arena'); a.locked = false; a.lit = true; }
+    if (d.raven) { const a = this._great('roost'); a.locked = false; a.lit = true; }
   }
 
   _great(id) { return this.world.lanterns.find(l => l.great && l.id === id); }
@@ -74,7 +101,7 @@ export class Game {
     return {
       v: 1, sparks: p.sparks, hp: p.hp, maxHp: p.maxHp, shards: this.shards, items: [...this.collected], abilities: [...p.abilities],
       lit: this.world.lanterns.filter(l => l.lit).map(l => key(l.x, l.y)), visited: [...this.visited], lastGreat: this.lastGreat,
-      boss: !this.boss, bought: [...this.bought], met: this.met, broken: [...this.broken], knownMap: this.knownMap, bundle: this.bundle,
+      boss: !this.spider, raven: !this.raven, burnt: [...this.burnt], seen: [...this.seen].filter(k => !k.startsWith('_')), bought: [...this.bought], met: this.met, broken: [...this.broken], knownMap: this.knownMap, bundle: this.bundle,
     };
   }
   save() { this.store.save(JSON.stringify(this.serialize())); this.events.push({ type: 'saved' }); }
@@ -95,6 +122,7 @@ export class Game {
     if (!item || this.bought.has(id) || p.sparks < item.price) return false;
     p.sparks -= item.price; this.bought.add(id);
     if (id === 'map') this.knownMap = true;
+    if (id === 'map-roofs') this.knownRoofs = true;
     if (id === 'shard') this._gainShard();
     if (id === 'flash') { this.player.abilities.add('flash'); this.say('flashGot'); }
     this.events.push({ type: 'buy', id });
@@ -114,8 +142,7 @@ export class Game {
       e.hp -= FLASH_DMG; e.flash = 0.2; e.kx = dx / (d || 1) * 120; e.ky = dy / (d || 1) * 120;
       if (e.hp <= 0) { e.alive = false; this.combat.drop(e); if (this.combat.onKill) this.combat.onKill(e); }
     }
-    const b = this.boss;
-    if (b && b.alive && b.active && Math.hypot(b.x - p.x, b.y - p.y) < FLASH_R + b.r) b.onHit(FLASH_DMG * 2);
+    for (const b of this.bosses) if (b.alive && b.active && Math.hypot(b.x - p.x, b.y - p.y) < FLASH_R + b.r) b.onHit(FLASH_DMG * 2);
     this.combat.shots = this.combat.shots.filter(s => !(s.hostile && Math.hypot(s.x - p.x, s.y - p.y) < FLASH_R));
     this.events.push({ type: 'flash', x: p.x, y: p.y });
     return true;
@@ -128,15 +155,45 @@ export class Game {
     this.events.push({ type: 'shard', n: this.shards });
   }
 
-  _bossDefeated() {
-    this.player.abilities.add('dash');
-    const a = this._great('arena'); a.locked = false; a.lit = true;
-    this.boss = null;
-    this.lastGreat = 'arena';
-    this.events.push({ type: 'ability', id: 'dash' });
-    this.say('dashGot');
+  _bossDefeated(id) {
+    const B = BOSSES[id];
+    this.player.abilities.add(B.ability);
+    const a = this._great(B.great); a.locked = false; a.lit = true;
+    this[id] = null;
+    this.lastGreat = B.great;
+    this.events.push({ type: 'ability', id: B.ability });
+    this._powerUp();
+    this.say(B.ability === 'dash' ? 'dashGot' : 'pinkGot');
     this.save();
   }
+
+  // the pink flame sets thorns and webs it touches alight; fire runs along the whole tangle
+  _burn(dt) {
+    const p = this.player, w = this.world;
+    if (p.abilities.has('pink')) {
+      const [tx, ty] = tileOf(p.x, p.y);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const x = tx + dx, y = ty + dy;
+        if (isBurnable(w.get(x, y)) && !this.fires.has(key(x, y)) && !this._doorTile(x, y)) this.fires.set(key(x, y), { x, y, t: BURN_TIME });
+      }
+    }
+    for (const [k, f] of this.fires) {
+      f.t -= dt;
+      if (f.t > 0) continue;
+      this.fires.delete(k);
+      const t = w.get(f.x, f.y);
+      if (!isBurnable(t)) continue;
+      w.set(f.x, f.y, TILE.AIR); this.burnt.add(k);
+      this.events.push({ type: 'burn', x: f.x, y: f.y, web: t === TILE.WEB });
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const x = f.x + dx, y = f.y + dy;
+        if (isBurnable(w.get(x, y)) && !this.fires.has(key(x, y)) && !this._doorTile(x, y)) this.fires.set(key(x, y), { x, y, t: SPREAD + this.rng() * SPREAD });
+      }
+      this._burnedSome = true;
+    }
+    if (this._burnedSome && this.fires.size === 0) { this._burnedSome = false; this.save(); }
+  }
+  _doorTile(x, y) { return this.bosses.some(b => b.doors.some(([a, c]) => a === x && c === y)); }
 
   _die() {
     const p = this.player;
@@ -144,10 +201,7 @@ export class Game {
     p.sparks = 0; p.hp = p.maxHp; p.inv = 1.5;
     this.events.push({ type: 'death', x: p.x, y: p.y });
     this.combat.shots.length = 0;
-    if (this.boss) { // the arena resets
-      const b = this.boss; b.hp = b.maxHp; b.active = false; b._closed = false; b.state = 'wait'; b.timer = 1.5; b.y = b.hangY;
-      b._setDoors(this.world, false);
-    }
+    for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); } // the arena resets
     this._placeAt(this.lastGreat);
     this._spawnEnemies();
     this.save();
@@ -170,8 +224,13 @@ export class Game {
       if (!e.alive) continue;
       if (Math.abs(e.x - p.x) < ACTIVE && Math.abs(e.y - p.y) < ACTIVE) { updateEnemy(e, dt, ctx); live.push(e); }
     }
-    if (this.boss) { this.boss.update(dt, ctx); if (this.boss && this.boss.alive && this.boss.active) live.push(this.boss); }
+    for (const b of this.bosses) {
+      if (!b.active && Math.hypot(b.x - p.x, b.y - p.y) > ACTIVE * 1.5) continue;
+      b.update(dt, ctx);
+      if (b.alive && b.active) live.push(b);
+    }
     this.combat.update(dt, p, live, w);
+    this._burn(dt);
 
     // lanterns
     let nearGreat = null;
@@ -189,7 +248,12 @@ export class Game {
     // items
     for (const it of this.items) {
       const c = center(it);
-      if (Math.hypot(c.x - p.x, c.y - p.y) < TOUCH) { this.collected.add(it.id); this.events.push({ type: 'item', kind: it.kind, x: c.x, y: c.y }); if (it.kind === 'shard') this._gainShard(); this.save(); }
+      if (Math.hypot(c.x - p.x, c.y - p.y) < TOUCH) {
+        this.collected.add(it.id); this.events.push({ type: 'item', kind: it.kind, x: c.x, y: c.y });
+        if (it.kind === 'shard') this._gainShard();
+        if (it.kind === 'ember') { this._powerUp(); this.say('ember'); }
+        this.save();
+      }
     }
     // the spark bundle left at the last death
     if (this.bundle && Math.hypot(this.bundle.x - p.x, this.bundle.y - p.y) < TOUCH) {
@@ -199,6 +263,8 @@ export class Game {
     const n = w.npcs[0], nc = center(n), nearNpc = Math.hypot(nc.x - p.x, nc.y - p.y) < 14;
     if (nearNpc && !this.atNpc) {
       if (!this.met) { this.met = true; this.say('intro'); this.save(); }
+      else if (p.abilities.has('dash') && !this.seen.has('talkRoofs')) { this.seen.add('talkRoofs'); this.say('lamplighterRoofs'); this.save(); }
+      else if (p.abilities.has('pink') && !this.seen.has('talkPink')) { this.seen.add('talkPink'); this.say('lamplighterPink'); this.save(); }
       else this.events.push({ type: 'shop' });
     }
     this.atNpc = nearNpc;
@@ -207,11 +273,19 @@ export class Game {
     const near = (t) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => w.get(tx + dx, ty + dy) === t);
     if (!this.seen.has('plank') && !p.abilities.has('dash') && near(TILE.PLANK)) { this.seen.add('plank'); this.say('plank'); }
     if (!this.seen.has('water') && p.inWater) { this.seen.add('water'); this.say('water'); }
+    if (!p.abilities.has('pink')) {
+      const nearAny = (t) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (w.get(tx + dx, ty + dy) === t && !this._doorTile(tx + dx, ty + dy)) return true; return false; };
+      if (!this.seen.has('thorn') && nearAny(TILE.THORN)) { this.seen.add('thorn'); this.say('thorn'); }
+      if (!this.seen.has('web') && nearAny(TILE.WEB)) { this.seen.add('web'); this.say('web'); }
+    }
+    if (!this.seen.has('windwall') && p.inWind && p.inWind.wall) { this.seen.add('windwall'); this.say('windwall'); }
     const r = w.roomAt(tx, ty);
     if (r) {
       if (!this.visited.has(r.id)) { this.visited.add(r.id); this.events.push({ type: 'room', id: r.id }); }
       if (!this.room || this.room.zone !== r.zone) this.events.push({ type: 'zone', zone: r.zone });
-      if (r.id === 'roofs-gate' && this.room !== r) this.say('rooftopsSign');
+      if (r.id === 'roofs-gate' && this.room !== r && !this.seen.has('rooftopsSign')) { this.seen.add('rooftopsSign'); this.say('rooftopsSign'); }
+      if (r.zone === 'roofs' && !this.seen.has('roofsIntro')) { this.seen.add('roofsIntro'); this.say('roofsIntro'); }
+      if (r.id === 'roof-clock' && this.room !== r) this.say('clockSign');
       this.room = r;
     }
     if (p.dead) this._die();

@@ -21,15 +21,24 @@ export function drawLamplighter(ctx, n, cam, t, base) {
 // A flame shard: a spinning crystal tear of fire. 7x9
 const SHARD = ['...w...', '..wYw..', '.wYOYw.', '.YOROY.', 'wYORrOY', '.YORrY.', '.YORY..', '..YY...', '...Y...'];
 const SKEY = { w: [255, 250, 230], Y: [255, 214, 90], O: [255, 140, 40], R: [230, 60, 70], r: [150, 30, 80] };
+// An ember of power: a glowing coal with a pulsing core and a lick of flame. 7x7
+const EMBER = ['...f...', '..fFf..', '.kOYOk.', 'kOYWYOk', 'kROYORk', '.kRORk.', '..kkk..'];
+const EKEY = (p) => ({ k: [50, 16, 24], R: [150, 30, 40], O: [240, 90 + p * 30, 30], Y: [255, 190 + p * 20, 80], W: [255, 250, 220], f: [255, 120, 60], F: [255, 220, 120] });
 export function drawItem(ctx, it, cam, t) {
   const bob = Math.round(Math.sin(t * 3 + it.x) * 2);
   const x = Math.round(it.x * 8 + 4 - cam.x), y = Math.round(-(it.y + 1) * 8 + 4 - cam.y) + bob;
+  if (it.kind === 'ember') {
+    const p = Math.floor((Math.sin(t * 5 + it.x) + 1) * 1.5);
+    ctx.drawImage(art('ember' + p, EMBER, EKEY(p)), x - 3, y - 4);
+    if ((t * 3 + it.x) % 1 < 0.3) { ctx.fillStyle = 'rgb(255,200,120)'; ctx.fillRect(x + ((t * 7) % 3 | 0) - 1, y - 6 - ((t * 9) % 3 | 0), 1, 1); }
+    return;
+  }
   const flip = Math.floor(t * 4) % 4 === 2;
   const rows = flip ? SHARD.map(r => [...r].reverse().join('')) : SHARD;
   ctx.drawImage(art('shard' + flip, rows, SKEY), x - 3, y - 5);
   if ((t * 2 + it.x) % 1.6 < 0.2) { ctx.fillStyle = 'rgb(255,255,230)'; ctx.fillRect(x + 3, y - 6, 1, 1); ctx.fillRect(x - 4, y + 1, 1, 1); }
 }
-export const itemLight = (it) => ({ x: it.x * 8 + 4, y: -(it.y + 1) * 8 + 4, rgb: [0.9, 0.45, 0.25], r: 18 });
+export const itemLight = (it) => ({ x: it.x * 8 + 4, y: -(it.y + 1) * 8 + 4, rgb: it.kind === 'ember' ? [1, 0.35, 0.15] : [0.9, 0.45, 0.25], r: 18 });
 
 // The spark bundle dropped on death: a swirl of orbiting sparks.
 export function drawBundle(ctx, b, cam, t) {

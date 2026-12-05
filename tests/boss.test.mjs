@@ -90,3 +90,51 @@ test('defeat fires onDefeat exactly once and the boss takes shots from Combat', 
   assert.equal(boss.alive, false);
   assert.equal(defeated, 1);
 });
+
+// ---- Ворон-Тень ----
+import { RavenBoss } from '../src/raven.js';
+const ravenSetup = () => {
+  const s = setup();
+  s.boss = new RavenBoss({ x0: 2, y0: 2, x1: 21, y1: 15 });
+  return s;
+};
+
+test('raven: thorns close the doorway when the flame comes in and burn away on defeat', () => {
+  const { w, boss, p, ctx } = ravenSetup();
+  boss.update(1 / 60, ctx);
+  assert.equal(boss.active, false);
+  p.x = px(11, 8).x; p.y = px(11, 8).y;
+  boss.update(1 / 60, ctx);
+  assert.equal(boss.active, true);
+  assert.equal(w.get(11, 16), TILE.THORN);
+  let defeats = 0; boss.onDefeat = () => defeats++;
+  boss.onHit(999); boss.update(1 / 60, ctx); boss.update(1 / 60, ctx);
+  assert.equal(defeats, 1);
+  assert.equal(w.get(11, 16), TILE.AIR);
+});
+
+test('raven: three phases; every attack follows a tell of at least 0.6 s; all four attacks appear', () => {
+  const { boss, p, c, ctx, spawned } = ravenSetup();
+  p.x = px(11, 5).x; p.y = px(11, 5).y; p.hp = 1e9;
+  const seen = new Set(); let tellAt = null, minTell = 9, t = 0;
+  boss.onEvent = (type, name) => {
+    if (type === 'tell') tellAt = t;
+    if (type === 'attack') { minTell = Math.min(minTell, t - tellAt); seen.add(name); }
+  };
+  for (const hp of [80, 50, 20]) {
+    boss.hp = hp;
+    sim(14, (dt) => { t += dt; p.inv = 1; boss.update(dt, ctx); c.update(dt, p, [], ctx.world); });
+    assert.equal(boss.phase, hp > 60 ? 1 : hp > 30 ? 2 : 3);
+  }
+  assert.ok(minTell >= 0.6, `tell ${minTell}`);
+  for (const a of ['dive', 'feathers', 'gust', 'summon']) assert.ok(seen.has(a), a);
+  assert.ok(spawned.includes('moth'));
+});
+
+test('raven: a gust shoves the flame sideways unless it dashes', () => {
+  const { boss, p, ctx } = ravenSetup();
+  p.x = px(11, 5).x; p.y = px(11, 5).y;
+  boss.active = true; boss._closed = true; boss.gust = 1; boss.gustDir = 1;
+  const vx = p.vx; boss.update(0.1, ctx);
+  assert.ok(p.vx - vx > 30);
+});

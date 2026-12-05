@@ -1,15 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { World, TILE, WALL, isSolid, CELL_W, CELL_H } from '../src/world.js';
+import { World, TILE, WALL, isSolid, isBurnable, CELL_W, CELL_H } from '../src/world.js';
 import { ROOMS, START } from '../src/map.js';
 
 const world = new World(1);
 
-// flood fill over passable tiles from the start point
-function reach(w, planksPassable) {
+// flood fill over passable tiles from the start point. dash: planks break and walls of wind
+// can be crossed; pink: thorns and webs burn
+function reach(w, dash, pink = dash) {
   const seen = new Uint8Array(w.W * w.H);
   const idx = (x, y) => (y - w.yMin) * w.W + x;
-  const pass = (x, y) => { const t = w.get(x, y); return !isSolid(t) || (planksPassable && t === TILE.PLANK); };
+  const windWall = (x, y) => (w.windAt(x, y) || []).some(o => o.wall);
+  const pass = (x, y) => {
+    const t = w.get(x, y);
+    if (!dash && windWall(x, y)) return false;
+    return !isSolid(t) || (dash && t === TILE.PLANK) || (pink && isBurnable(t));
+  };
   const s = w.start; const q = [[s.x, s.y]]; seen[idx(s.x, s.y)] = 1;
   while (q.length) {
     const [x, y] = q.pop();
@@ -50,10 +56,29 @@ test('without dash, plank-gated areas are unreachable and the main route is not'
   const great = (id) => world.lanterns.find(l => l.great && l.id === id);
   assert.ok(has(great('crypt').x, great('crypt').y), 'crypt lantern');
   assert.ok(roomReached(world, world.rooms.find(r => r.id === 'cat-boss'), has), 'boss arena');
-  const gatedShards = world.items.filter(i => i.kind === 'shard' && i.gated);
-  assert.equal(gatedShards.length, 2);
-  for (const s of gatedShards) assert.ok(!has(s.x, s.y), `shard ${s.id} reachable without dash`);
+  for (const id of ['shard-niche', 'shard-cache']) { const s = world.items.find(i => i.id === id); assert.ok(!has(s.x, s.y), `shard ${s.id} reachable without dash`); }
   assert.ok(!roomReached(world, world.rooms.find(r => r.id === 'roofs-gate'), has), 'roofs gate');
+  assert.ok(!world.rooms.filter(r => r.zone === 'roofs').some(r => roomReached(world, r, has)), 'no rooftop without dash');
+});
+
+test('with dash but no pink flame: the rooftops up to the raven are open, burnable gates are shut', () => {
+  const has = reach(world, true, false);
+  for (const id of ['roof-entry', 'roof-slope', 'roof-market', 'roof-laundry', 'roof-bridge', 'roof-chimneys', 'roof-vanes', 'roof-belfry', 'roof-arena', 'roof-cliff'])
+    assert.ok(roomReached(world, world.byId[id], has), id);
+  for (const id of ['roof-clock', 'roof-dovecote', 'roof-attic', 'cat-cocoon']) assert.ok(!roomReached(world, world.byId[id], has), id + ' needs the pink flame');
+  const great = (id) => world.lanterns.find(l => l.great && l.id === id);
+  for (const id of ['eaves', 'belfry']) assert.ok(has(great(id).x, great(id).y), id);
+});
+
+test('every wind gate is a wall of wind across its tunnel; flame gates are thorns or webs', () => {
+  const winds = world.gates.filter(g => g.kind === 'wind');
+  assert.equal(winds.length, 2);
+  for (const g of winds) { assert.ok(g.wind.wall); assert.ok(Math.abs(g.wind.fx) + Math.abs(g.wind.fy) >= 1000); assert.ok(g.tiles.length >= 10); }
+  const flames = world.gates.filter(g => g.kind === 'flame');
+  assert.equal(flames.length, 4);
+  for (const g of flames) assert.ok(g.tiles.length >= 4 && g.tiles.every(([x, y]) => isBurnable(world.get(x, y))), g.from + '->' + g.to);
+  assert.ok(flames.some(g => world.get(...g.tiles[0]) === TILE.WEB), 'webs underground');
+  assert.ok(flames.some(g => world.get(...g.tiles[0]) === TILE.THORN), 'thorns on the roofs');
 });
 
 test('every dash-gated exit is closed by planks', () => {
@@ -75,10 +100,21 @@ test('Great lanterns: square (lit) in the hub, crypt and arena in the catacombs'
   assert.equal(world.roomAt(g.square.x, g.square.y).id, 'hub-street');
 });
 
-test('four flame shards exist in the world or the shop: three placed, two gated', () => {
+test('flame shards: seven in the world plus one in the shop make two extra flames; two embers', () => {
   const shards = world.items.filter(i => i.kind === 'shard');
-  assert.equal(shards.length, 3);
-  assert.equal(new Set(shards.map(s => s.id)).size, 3);
+  assert.equal(shards.length, 7);
+  assert.equal(new Set(shards.map(s => s.id)).size, 7);
+  assert.equal(world.items.filter(i => i.kind === 'ember').length, 2);
+});
+
+test('rooftops are open to the sky; the sky above the hub is empty but closed', () => {
+  for (const id of ['roof-entry', 'roof-arena']) {
+    const r = world.byId[id]; let sky = 0;
+    for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) if (world.get(x, y) === TILE.AIR && world.getWall(x, y) === WALL.NONE) sky++;
+    assert.ok(sky > 300, id);
+  }
+  assert.equal(world.get(40, 3 * CELL_H), TILE.VOID);
+  assert.ok(isSolid(TILE.VOID));
 });
 
 test('catacombs have back walls everywhere; the hub street has open sky', () => {

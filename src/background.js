@@ -198,7 +198,9 @@ export class Background {
   _clouds(w, h) {
     const c = mk(w, h), g = c.getContext('2d'), img = g.createImageData(w, h);
     const S = this.seed + 800;
-    const shape = (x, y) => fbm(S, x / 46, y / 15, 4) - 0.56 + 0.06 * Math.sin(y / 23);
+    // blended with itself one width over, so the cloud band tiles without a seam
+    const raw = (x, y) => fbm(S, x / 46, y / 15, 4);
+    const shape = (x, y) => raw(x, y) * (w - x) / w + raw(x - w, y) * x / w - 0.56 + 0.06 * Math.sin(y / 23);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const n = shape(x, y);
       if (n <= 0) continue;
@@ -272,7 +274,8 @@ export class Background {
     this.aurCtx.putImageData(this.aurImg, 0, 0);
   }
 
-  draw(ctx, cam, t) {
+  // altitude 0..1: high over the rooftops the aurora comes close: brighter, taller, lower in the sky
+  draw(ctx, cam, t, altitude = 0) {
     const w = this.w, h = this.h;
     ctx.drawImage(this.sky, 0, 0);
     // stars (slow parallax, wraps vertically)
@@ -294,6 +297,14 @@ export class Background {
     if (this.af & 1) this._aurora(t);
     ctx.globalCompositeOperation = 'lighter';
     ctx.drawImage(this.aur, 0, Math.floor(h * 0.05));
+    const alt = Math.min(1, altitude);
+    if (alt > 0.02) {
+      ctx.globalAlpha = alt * 0.9;
+      ctx.drawImage(this.aur, 0, 0, w, 140, 0, Math.floor(h * 0.12), w, Math.floor(140 * (1.4 + alt)));
+      ctx.globalAlpha = alt * 0.45;
+      ctx.drawImage(this.aur, w * 0.3, 0, w * 0.7, 140, 0, Math.floor(h * 0.3), w, Math.floor(140 * (1.2 + alt)));
+      ctx.globalAlpha = 1;
+    }
     ctx.globalCompositeOperation = 'source-over';
     // moon
     ctx.drawImage(this.moon, Math.floor(w * 0.36), Math.floor(h * 0.07));

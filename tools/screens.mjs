@@ -29,6 +29,8 @@ try {
   await shot('5-map', 'play', () => { const F = window.__fonar, g = F.game; for (const id of ['hub-street', 'hub-alley-w', 'hub-alley-e', 'hub-roofs', 'cat-shaft', 'cat-flooded', 'cat-crypt', 'cat-bones', 'cat-spitters']) g.visited.add(id); g.knownMap = true; g.room = g.world.byId['cat-bones']; F.mode = 'map'; });
   await shot('6-shop', 'play', () => { const F = window.__fonar; F.game.player.sparks = 45; F.mode = 'shop'; });
   await shot('7-boss', 'room=cat-boss&dash', () => { const F = window.__fonar; F.game.player.y += 60; }, 4500);
+  await shot('9-roofs', 'room=roof-laundry&dash&met', () => { const g = window.__fonar.game; while (g.dialogue) g.advanceDialogue(); window.__fonar.mode = 'play'; });
+  await shot('10-raven', 'room=roof-arena&dash&met', () => { const F = window.__fonar, g = F.game; while (g.dialogue) g.advanceDialogue(); F.mode = 'play'; g.player.y -= 60; g.player.hp = 99; }, 1700);
   await shot('8-paused', 'play', () => { window.__fonar.mode = 'paused'; });
   console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'ok');
 } finally { await browser.close(); srv.kill(); }

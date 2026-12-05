@@ -2,7 +2,7 @@
 import { TS } from './tiles.js';
 import { LANTERN_RGB } from './palette.js';
 
-const EMISSIVE = new Set(['spark', 'firefly', 'trail', 'darkspark', 'burst', 'ember']);
+const EMISSIVE = new Set(['spark', 'firefly', 'trail', 'darkspark', 'burst', 'ember', 'wind']);
 const css = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 
 export class Particles {
@@ -54,11 +54,15 @@ export class Particles {
       if (p.kind === 'firefly') a = Math.max(0, Math.sin(p.age * 3 + p.ph)) * Math.min(1, (p.life - p.age), p.age);
       else if (p.kind === 'dust') a = 0.5 * Math.sin(k * Math.PI);
       else if (p.kind === 'smoke') a = 0.45 * (1 - k);
-      else if (p.kind === 'wind') a = 0.5 * Math.sin(k * Math.PI);
+      else if (p.kind === 'wind') a = (p.ph >= 2 ? 0.55 : 0.32) * Math.sin(k * Math.PI);
       if (a <= 0.02) continue;
       const x = Math.round(p.x - cam.x), y = Math.round(p.y - cam.y);
       ctx.fillStyle = css(p.c, Math.min(1, a));
-      if (p.kind === 'wind') { ctx.fillRect(x, y, 6 + (p.ph * 2 | 0), 1); continue; }
+      if (p.kind === 'wind') {
+        const L = 5 + (p.ph * 2 | 0);
+        if (Math.abs(p.vy) > Math.abs(p.vx)) ctx.fillRect(x, y, 1, L); else ctx.fillRect(x, y, L, 1);
+        continue;
+      }
       if (p.kind === 'smoke') { const s = p.size; ctx.fillRect(x - (s >> 1), y - (s >> 1) + 1, s, s - 1); ctx.fillRect(x - (s >> 1) + 1, y - (s >> 1), s - 1 || 1, s + 1); continue; }
       ctx.fillRect(x, y, p.size, p.size);
       if ((p.kind === 'firefly' || p.kind === 'burst') && a > 0.5) { ctx.fillStyle = css(p.c, a * 0.35); ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3); }

@@ -119,6 +119,9 @@ export function drawDecor(ctx, world, cam, view, t, pass, wind = 0) {
       case 'crystal': drawCrystal(ctx, px, py, d, t, pass); break;
       case 'sign': if (pass === 'base') drawSign(ctx, px, py, d, t, wind); break;
       case 'garland': drawGarland(ctx, world, d, P, t, pass, wind); break;
+      case 'laundry': if (pass === 'base') drawLaundry(ctx, d, P, t, wind); break;
+      case 'vane': if (pass === 'base') drawVane(ctx, px, py, d, t, wind); break;
+      case 'pigeon': if (pass === 'base') drawPigeon(ctx, px, py, d, t); break;
     }
   }
   for (const l of world.lanterns) {
@@ -233,6 +236,56 @@ function drawSign(ctx, x, y, d, t, wind) {
   if (icon === 0) { ctx.fillStyle = css([255, 210, 120]); ctx.fillRect(ix, iy, 3, 3); ctx.fillRect(ix + 3, iy + 1, 1, 1); ctx.fillStyle = css([255, 255, 230]); ctx.fillRect(ix, iy, 3, 1); }
   else if (icon === 1) { ctx.fillStyle = css([255, 220, 90]); ctx.fillRect(ix, iy + 1, 4, 1); ctx.fillRect(ix, iy, 1, 3); ctx.fillRect(ix + 3, iy + 2, 1, 1); }
   else { ctx.fillStyle = css([120, 230, 255]); ctx.fillRect(ix + 1, iy, 1, 3); ctx.fillRect(ix, iy + 1, 3, 1); }
+}
+
+// laundry line: a sagging cord with shirts, sheets and socks flapping in the wind
+const CLOTH = [[236, 228, 210], [120, 190, 230], [240, 130, 150], [250, 210, 110], [150, 220, 150], [190, 150, 230]];
+function drawLaundry(ctx, d, P, t, wind) {
+  const [x0, y0] = P(d.x, d.y), [x1] = P(d.x1, d.y);
+  const span = x1 + TS - x0, sag = d.sag * TS;
+  if (span < 8) return;
+  const yAt = (i) => y0 + 1 + Math.round(Math.sin(i / span * Math.PI) * (sag + Math.sin(t * 1.1 + d.v * 7) * 1.2));
+  ctx.fillStyle = 'rgb(176,150,120)';
+  for (let i = 0; i <= span; i++) ctx.fillRect(x0 + i, yAt(i), 1, 1);
+  for (let i = 6, k = 0; i < span - 8; k++) {
+    const kind = Math.floor(hash2(31, k, d.x) * 3), c = CLOTH[Math.floor(hash2(32, k, d.x) * CLOTH.length)];
+    const w = kind === 0 ? 7 : kind === 1 ? 11 : 3, h = kind === 0 ? 7 : kind === 1 ? 9 : 5;
+    const yy = yAt(i + (w >> 1));
+    for (let j = 0; j < h; j++) {
+      const flap = Math.round(Math.sin(t * 5 + i * 0.7 + j * 0.5) * (j / h) * (1.2 + Math.abs(wind) * 2) + wind * j * 0.35);
+      const row = kind === 0 && j > 2 && j < 5 ? [0, w] : kind === 0 && j >= 5 ? [1, w - 1] : [0, w];
+      ctx.fillStyle = css(shade(c, j === 0 ? 1.05 : 0.8 + 0.2 * ((i + j) % 2)));
+      ctx.fillRect(x0 + i + row[0] + flap, yy + j, row[1] - row[0], 1);
+      if (kind === 0 && j <= 3) { ctx.fillStyle = css(shade(c, 0.7)); ctx.fillRect(x0 + i - 2 + flap, yy + j + 1, 2, 1); ctx.fillRect(x0 + i + w + flap, yy + j + 1, 2, 1); }
+    }
+    ctx.fillStyle = 'rgb(120,84,50)'; ctx.fillRect(x0 + i + 1, yy - 1, 1, 2); ctx.fillRect(x0 + i + w - 2, yy - 1, 1, 2);
+    i += w + 4 + Math.floor(hash2(33, k, d.x) * 6);
+  }
+}
+
+// weathervane: a brass arrow with a crescent, swinging with the wind
+function drawVane(ctx, x, y, d, t, wind) {
+  const top = y - d.h * TS + 6, cx = x + 4;
+  const a = Math.sin(t * 0.9 + d.v * 10) * 0.6 + wind * 0.8;
+  const len = Math.round(Math.cos(a) * 7);
+  const B = [[200, 150, 70], [255, 220, 140], [120, 84, 50]];
+  ctx.fillStyle = css(B[0]); ctx.fillRect(Math.min(cx, cx + len), top, Math.abs(len) + 1, 1);
+  ctx.fillStyle = css(B[1]); const tip = cx + len; ctx.fillRect(tip - Math.sign(len), top - 1, 1, 3); ctx.fillRect(tip, top, 1, 1);
+  ctx.fillStyle = css(B[2]); const tail = cx - Math.round(len * 0.7); ctx.fillRect(tail, top - 2, 1, 5); ctx.fillRect(tail + Math.sign(len), top - 1, 1, 3);
+  // crescent above
+  ctx.fillStyle = css(B[1]); ctx.fillRect(cx - 1, top - 5, 1, 3); ctx.fillRect(cx, top - 6, 2, 1); ctx.fillRect(cx, top - 2, 2, 1);
+  // compass letters stub
+  ctx.fillStyle = css(B[2]); ctx.fillRect(cx - 3, top + 4, 7, 1);
+}
+
+// a sleepy pigeon on a ledge that bobs and sometimes ruffles
+function drawPigeon(ctx, x, y, d, t) {
+  const bob = Math.sin(t * 1.5 + d.v * 20) > 0.92 ? 1 : 0, f = d.flip ? -1 : 1, bx = x + 4;
+  const G = [[60, 62, 92], [96, 100, 140], [150, 156, 196], [120, 210, 190]];
+  const P2 = (dx, dy, c, w = 1, h = 1) => { ctx.fillStyle = css(c); ctx.fillRect(f > 0 ? bx + dx : bx - dx - w + 1, y + 8 + dy, w, h); };
+  P2(-3, -4, G[1], 6, 3); P2(-4, -3, G[0], 1, 2); P2(-2, -5, G[2], 4, 1);
+  P2(2, -7 + bob, G[1], 3, 3); P2(2, -5 + bob, G[3], 2, 1); P2(5, -6 + bob, [230, 160, 90]); P2(3, -7 + bob, [20, 10, 20]);
+  P2(-1, -1, [200, 120, 90], 1, 1); P2(1, -1, [200, 120, 90], 1, 1);
 }
 
 const GARLAND_COLS = [[255, 179, 71], [79, 227, 208], [255, 111, 181], [182, 255, 92]];

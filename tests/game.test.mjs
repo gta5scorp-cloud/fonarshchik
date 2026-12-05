@@ -63,15 +63,19 @@ test('picking up the bundle restores the sparks', () => {
   assert.equal(g.player.sparks, 40);
 });
 
-test('four flame shards raise maxHp by one', () => {
+test('every four flame shards raise maxHp by one', () => {
   const g = new Game(1, mem());
   const shards = g.world.items.filter(i => i.kind === 'shard');
   g.player.sparks = 60; assert.equal(g.buy('shard'), true);
-  for (const s of shards) { at(g, s); go(g); }
+  for (const s of shards.slice(0, 3)) { at(g, s); go(g); }
   while (g.dialogue) g.advanceDialogue();
   assert.equal(g.shards, 4);
   assert.equal(g.player.maxHp, 5);
   assert.equal(g.player.hp, 5);
+  for (const s of shards.slice(3)) { at(g, s); go(g); }
+  while (g.dialogue) g.advanceDialogue();
+  assert.equal(g.shards, 8);
+  assert.equal(g.player.maxHp, 6);
 });
 
 test('buying: not enough sparks fails; the shard sells once; the map reveals the catacombs', () => {
@@ -190,4 +194,69 @@ test('Вспышка: bought for 80, hits every shadow nearby, clears hostile sh
   const n = { ...near, alive: true, hp: 3 }; g.enemies.push(n);
   go(g, 1, { flash: true });
   assert.equal(n.hp, 3, 'cooldown blocks a second flash');
+});
+
+test('the pink flame burns a whole web gate it touches, and the burnt gate stays open after loading', () => {
+  const st = mem(), g = new Game(1, st);
+  const gate = g.world.gates.find(q => q.kind === 'flame' && q.to === 'cat-cocoon');
+  const [x, y] = gate.tiles[0];
+  g.player.x = x * 8 + 4; g.player.y = -(y + 1) * 8 + 4 + 10;
+  go(g, 30);
+  assert.equal(g.world.get(x, y), 15, 'no burning without the pink flame');
+  g.player.abilities.add('pink');
+  go(g, 120);
+  assert.ok(gate.tiles.every(([a, b]) => g.world.get(a, b) === 0), 'the whole tangle burnt');
+  assert.ok(g.events.length >= 0 && g.burnt.size >= gate.tiles.length);
+  const g2 = new Game(1, st, parseSave(st.raw));
+  assert.ok(gate.tiles.every(([a, b]) => g2.world.get(a, b) === 0));
+});
+
+test('pink sparks set a shadow alight: it keeps losing health after the hit', () => {
+  const g = new Game(1, mem());
+  g.player.abilities.add('pink'); g._powerUp();
+  const p = g.player, e = { ...g.enemies[0], x: p.x + 30, y: p.y, hp: 50, maxHp: 50, alive: true, frozen: true };
+  g.enemies = [e];
+  go(g, 20);
+  assert.ok(e.burn > 0, 'burning');
+  const hp = e.hp; g.combat.fireRate = 0;
+  go(g, 70);
+  assert.ok(e.hp < hp, 'fire keeps hurting');
+});
+
+test('defeating the raven grants the pink flame, lights the roost lantern and saves', () => {
+  const st = mem(), g = new Game(1, st);
+  g.raven.onHit(999); g.raven.update(1 / 60, g.ctx());
+  assert.ok(g.player.abilities.has('pink'));
+  assert.equal(g.raven, null);
+  const roost = g.world.lanterns.find(l => l.id === 'roost');
+  assert.equal(roost.locked, false); assert.equal(roost.lit, true);
+  const d = parseSave(st.raw);
+  assert.equal(d.raven, true); assert.ok(d.abilities.includes('pink'));
+  const g2 = new Game(1, st, d);
+  assert.equal(g2.raven, null); assert.ok(g2.spider, 'the spider is still alive');
+  assert.ok(g2.combat.pink);
+});
+
+test('a wall of wind throws the flame back, a dash goes through it', () => {
+  const g = new Game(1, mem());
+  g.player.abilities.add('dash');
+  const gate = g.world.gates.find(q => q.kind === 'wind' && q.from === 'roof-laundry'), w = gate.wind;
+  const p = g.player, yc = -((w.y0 + w.y1) / 2 + 1) * 8 + 4, dir = -Math.sign(w.fx); // the way through
+  const start = dir > 0 ? w.x0 * 8 - 12 : (w.x1 + 1) * 8 + 12;
+  p.x = start; p.y = yc; p.vx = p.vy = 0;
+  go(g, 120, { stick: { x: dir, y: 0 } });
+  const past = (x) => dir > 0 ? x > (w.x1 + 1) * 8 + 4 : x < w.x0 * 8 - 4;
+  assert.ok(!past(p.x), 'flying alone does not get through');
+  p.x = start; p.y = yc; p.vx = p.vy = 0;
+  go(g, 1, { dash: { x: dir, y: 0 } }); go(g, 20, { stick: { x: dir, y: 0 } });
+  assert.ok(past(p.x), 'a dash breaks through');
+});
+
+test('old saves without the rooftop fields still load', () => {
+  const g = new Game(1, mem()), d = g.serialize();
+  delete d.raven; delete d.burnt; delete d.seen;
+  const parsed = parseSave(JSON.stringify(d));
+  assert.ok(parsed);
+  const g2 = new Game(1, mem(), parsed);
+  assert.ok(g2.raven && g2.spider);
 });

@@ -2,6 +2,8 @@
 // cell (0,0) is street level of the hub, the catacombs go down to negative cy.
 // exits: carved through the rock between neighbouring rooms. gate:'dash' = plank barrier,
 // open:true = the whole shared border is removed (one continuous space, used in the hub).
+// gate:'wind' = a wall of wind in the tunnel that only a dash breaks through,
+// gate:'flame' = thorny vines (or webs underground) that only the pink flame burns.
 export const ROOMS = [
   // --- Нижний город (hub) ---
   { id: 'hub-alley-w', zone: 'hub', cx: 0, cy: 0, w: 1, h: 1, name: 'ЗАПАДНЫЙ ПЕРЕУЛОК',
@@ -14,7 +16,7 @@ export const ROOMS = [
   { id: 'hub-roofs', zone: 'hub', cx: 1, cy: 1, w: 2, h: 1, name: 'КРЫШИ НИЖНЕГО ГОРОДА',
     exits: [{ to: 'roofs-gate', gate: 'dash' }] },
   { id: 'roofs-gate', zone: 'hub', cx: 3, cy: 1, w: 1, h: 1, name: 'ВРАТА КРЫШ',
-    content: { sign: 'rooftops' } },
+    content: { sign: 'rooftops' }, exits: [{ to: 'roof-entry' }] },
 
   // --- Катакомбы ---
   { id: 'cat-shaft', zone: 'catacombs', cx: 0, cy: -1, w: 1, h: 1, name: 'СТАРЫЙ КОЛОДЕЦ',
@@ -41,7 +43,7 @@ export const ROOMS = [
     exits: [{ to: 'cat-deep' }, { to: 'cat-secret2', gate: 'dash' }] },
   { id: 'cat-deep', zone: 'catacombs', cx: 1, cy: -3, w: 1, h: 1, name: 'ГЛУБИНА', water: true,
     content: { enemies: [['flyer', 3], ['spitter', 1]] },
-    exits: [{ to: 'cat-preboss' }] },
+    exits: [{ to: 'cat-preboss' }, { to: 'cat-cocoon', gate: 'flame' }] },
   { id: 'cat-preboss', zone: 'catacombs', cx: 2, cy: -3, w: 1, h: 1, name: 'ПАУТИННЫЙ ПРОХОД',
     content: { enemies: [['flyer', 2], ['crawler', 1]] },
     exits: [{ to: 'cat-boss' }, { to: 'cat-dead' }] },
@@ -49,9 +51,53 @@ export const ROOMS = [
     content: { items: [['shard', 'shard-dead']], enemies: [['spitter', 2]] } },
   { id: 'cat-secret2', zone: 'catacombs', cx: 0, cy: -4, w: 1, h: 1, name: 'ТАЙНИК', mushrooms: true,
     content: { items: [['shard', 'shard-cache']] } },
+  { id: 'cat-cocoon', zone: 'catacombs', cx: 1, cy: -4, w: 1, h: 1, name: 'КОКОННАЯ', mushrooms: true,
+    content: { items: [['shard', 'shard-cocoon']], enemies: [['crawler', 2]] } },
   { id: 'cat-boss', zone: 'catacombs', cx: 2, cy: -5, w: 2, h: 2, name: 'ЛОГОВО ПАУЧИХИ', arena: true,
     content: { boss: 'spider', great: 'arena' } },
+
+  // --- Крыши и мосты: courtyards between tall houses, open to the sky and the wind ---
+  { id: 'roof-entry', zone: 'roofs', cx: 4, cy: 1, w: 1, h: 1, name: 'ЧЕРДАЧНЫЙ ПОДЪЁМ',
+    content: { great: 'eaves' }, exits: [{ to: 'roof-slope' }] },
+  { id: 'roof-slope', zone: 'roofs', cx: 5, cy: 1, w: 1, h: 1, name: 'ЧЕРЕПИЧНЫЙ СКЛОН',
+    content: { enemies: [['crawler', 3], ['flyer', 1]] },
+    exits: [{ to: 'roof-market' }, { to: 'roof-bridge', gate: 'wind' }] },
+  { id: 'roof-market', zone: 'roofs', cx: 6, cy: 1, w: 1, h: 1, name: 'ФОНАРНЫЙ РЯД',
+    content: { enemies: [['moth', 2], ['spitter', 1]] },
+    exits: [{ to: 'roof-laundry' }, { to: 'roof-clock', gate: 'flame' }] },
+  { id: 'roof-clock', zone: 'roofs', cx: 7, cy: 1, w: 1, h: 1, name: 'ПОДНОЖИЕ БАШНИ',
+    content: { items: [['ember', 'ember-clock']], sign: 'clocktower' } },
+  { id: 'roof-laundry', zone: 'roofs', cx: 6, cy: 2, w: 1, h: 1, name: 'СУШИЛЬНИ', windy: 1,
+    content: { enemies: [['moth', 2], ['flyer', 1]] },
+    exits: [{ to: 'roof-bridge' }, { to: 'roof-cliff', gate: 'wind' }] },
+  { id: 'roof-cliff', zone: 'roofs', cx: 7, cy: 2, w: 1, h: 1, name: 'ОБРЫВ ВЕТРОВ', windy: 3,
+    content: { items: [['shard', 'shard-cliff']], enemies: [['flyer', 2]] },
+    exits: [{ to: 'roof-dovecote', gate: 'flame' }] },
+  { id: 'roof-bridge', zone: 'roofs', cx: 5, cy: 2, w: 1, h: 1, name: 'ВИСЯЧИЙ МОСТ', windy: 1,
+    content: { enemies: [['crawler', 2], ['spitter', 2]] },
+    exits: [{ to: 'roof-chimneys' }] },
+  { id: 'roof-chimneys', zone: 'roofs', cx: 4, cy: 2, w: 1, h: 1, name: 'ПОЛЕ ТРУБ',
+    content: { enemies: [['spitter', 2], ['moth', 1], ['flyer', 1]] },
+    exits: [{ to: 'roof-vanes' }] },
+  { id: 'roof-vanes', zone: 'roofs', cx: 4, cy: 3, w: 1, h: 1, name: 'ФЛЮГЕРА', updraft: true,
+    content: { items: [['ember', 'ember-vanes']], enemies: [['flyer', 2], ['moth', 1]] },
+    exits: [{ to: 'roof-belfry' }] },
+  { id: 'roof-belfry', zone: 'roofs', cx: 4, cy: 4, w: 1, h: 1, name: 'КОЛОКОЛЬНЯ',
+    content: { great: 'belfry' }, exits: [{ to: 'roof-arena' }] },
+  { id: 'roof-arena', zone: 'roofs', cx: 5, cy: 3, w: 2, h: 2, name: 'ГНЕЗДО ВОРОНА', arena: true,
+    content: { boss: 'raven', great: 'roost' }, exits: [{ to: 'roof-attic', gate: 'flame' }] },
+  { id: 'roof-dovecote', zone: 'roofs', cx: 7, cy: 3, w: 1, h: 1, name: 'ГОЛУБЯТНЯ',
+    content: { items: [['shard', 'shard-dovecote']], enemies: [['moth', 2]] } },
+  { id: 'roof-attic', zone: 'roofs', cx: 7, cy: 4, w: 1, h: 1, name: 'ЗАБЫТЫЙ ЧЕРДАК',
+    content: { items: [['shard', 'shard-attic']] } },
 ];
 
+// cells with no room: rock, except the open sky above the hub's roofs (VOID: empty but impassable)
+export const skyCell = (cx, cy) => cy >= 2 && cx <= 2;
+
 export const START = { room: 'hub-street' };
-export const ZONE_NAMES = { hub: 'НИЖНИЙ ГОРОД', catacombs: 'КАТАКОМБЫ' };
+export const ZONE_NAMES = { hub: 'НИЖНИЙ ГОРОД', catacombs: 'КАТАКОМБЫ', roofs: 'КРЫШИ И МОСТЫ' };
+export const BOSSES = {
+  spider: { room: 'cat-boss', great: 'arena', ability: 'dash', title: 'ПАУЧИХА-ТЕНЬ', sub: 'ХОЗЯЙКА КАТАКОМБ' },
+  raven: { room: 'roof-arena', great: 'roost', ability: 'pink', title: 'ВОРОН-ТЕНЬ', sub: 'ВЛАДЫКА КРЫШ' },
+};

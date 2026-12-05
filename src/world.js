@@ -1,9 +1,10 @@
 // The world: a finite 2D tile grid built once from the authored room graph (map.js).
 // Tile y grows upward; y=0..4 is the hub's ground, the street surface is y=4, the catacombs are y<0.
 import { makeRng, fbm } from './rng.js';
-import { ROOMS, START } from './map.js';
+import { ROOMS, START, skyCell } from './map.js';
 import { fillHub } from './zones/hub.js';
 import { fillCatacombs } from './zones/catacombs.js';
+import { fillRoofs } from './zones/roofs.js';
 
 export const CELL_W = 36;
 export const CELL_H = 40;
@@ -12,20 +13,24 @@ export const GROUND_TOP = 4;     // street surface row
 
 export const TILE = {
   AIR: 0, STONE: 1, DIRT: 2, BRICK: 3, WOOD: 4, ROOF_A: 5, ROOF_B: 6, ROOF_C: 7, COBBLE: 8,
-  WATER: 9, PLANK: 10, BONE: 11,
+  WATER: 9, PLANK: 10, BONE: 11, SLATE: 12, COPPER: 13, THORN: 14, WEB: 15, VOID: 16,
 };
 export const WALL = {
-  NONE: 0, STONE: 1, DIRT: 2, PLANK: 3, BRICK: 4, PLASTER_A: 5, PLASTER_B: 6, PLASTER_C: 7, TIMBER: 8, CRYPT: 9,
+  NONE: 0, STONE: 1, DIRT: 2, PLANK: 3, BRICK: 4, PLASTER_A: 5, PLASTER_B: 6, PLASTER_C: 7, TIMBER: 8, CRYPT: 9, ATTIC: 10,
 };
 export const LANTERN_COLORS = ['amber', 'cyan', 'pink', 'lime'];
 
-export const isSolid = (t) => (t >= 1 && t <= 8) || t === 10 || t === 11;
+export const isSolid = (t) => (t >= 1 && t <= 8) || (t >= 10 && t <= 16);
+// tiles the pink flame burns away
+export const isBurnable = (t) => t === 14 || t === 15;
+
 
 export class World {
   constructor(seed = 1) {
     this.seed = seed;
     this.version = 0; this.dirty = [];
     this.lanterns = []; this.decor = []; this.spawns = []; this.items = []; this.npcs = []; this.gates = [];
+    this.winds = []; // {x0,y0,x1,y1 tiles, fx,fy px/s^2, wall}: streams carry the flame, walls only a dash crosses
     const cxs = ROOMS.flatMap(r => [r.cx, r.cx + r.w - 1]), cys = ROOMS.flatMap(r => [r.cy, r.cy + r.h - 1]);
     this.cxMin = Math.min(...cxs); this.cyMin = Math.min(...cys);
     this.cols = Math.max(...cxs) - this.cxMin + 1; this.rowsN = Math.max(...cys) - this.cyMin + 1;
@@ -52,19 +57,30 @@ export class World {
   set(x, y, t) { if (this.inside(x, y)) { this.fg[this.idx(x, y)] = t; this.version++; this.dirty.push(x, y); } }
   setWall(x, y, w) { if (this.inside(x, y)) this.wall[this.idx(x, y)] = w; }
   roomAt(x, y) { return this.rooms.find(r => x >= r.X0 && x <= r.X1 && y >= r.Y0 && y <= r.Y1) || null; }
+  windAt(x, y) { // tile coords -> winds containing that tile
+    let out = null;
+    for (const w of this.winds) if (x >= w.x0 && x <= w.x1 && y >= w.y0 && y <= w.y1) (out || (out = [])).push(w);
+    return out;
+  }
   chunkKey(cx, cy) { return cx + ',' + cy; }
   chunkOf(x, y) { return [Math.floor(x / CELL_W), Math.floor(y / CELL_H)]; }
 
   // ---- generation ----
   _build() {
     const S = this.seed;
-    // base: sky above the ground, rock below, ragged cliffs at both world edges
+    // base: sky above the ground, rock below, ragged cliffs at both world edges;
+    // cells without a room are rock (edges jittered so cliffs look natural), or empty sky above the hub
+    const cells = new Set(this.rooms.flatMap(r => { const o = []; for (let i = 0; i < r.w; i++) for (let j = 0; j < r.h; j++) o.push((r.cx + i) + ',' + (r.cy + j)); return o; }));
+    const rockCell = (cx, cy) => !cells.has(cx + ',' + cy) && !skyCell(cx, cy);
     for (let y = this.yMin; y < this.yMin + this.H; y++) for (let x = 0; x < this.W; x++) {
       const n = fbm(S + 31, x / 6, y / 6, 3);
       const cliffL = 1 + Math.floor(fbm(S + 1, 0.5, y / 9, 3) * 5), cliffR = this.W - 2 - Math.floor(fbm(S + 2, 0.5, y / 9, 3) * 5);
-      const rock = y <= GROUND_TOP || x < cliffL || x > cliffR;
+      const jx = Math.round((fbm(S + 71, x / 7, y / 7, 2) - 0.5) * 12), jy = Math.round((fbm(S + 72, x / 7, y / 7, 2) - 0.5) * 12);
+      const ccx = Math.floor((x + jx) / CELL_W), ccy = Math.floor((y + jy) / CELL_H);
+      const rock = y <= GROUND_TOP || x < cliffL || x > cliffR || (y > GROUND_TOP + 6 && rockCell(ccx, ccy)) || rockCell(Math.floor(x / CELL_W), Math.floor(y / CELL_H));
       const i = this.idx(x, y);
       if (rock) { this.fg[i] = n > 0.58 ? TILE.DIRT : TILE.STONE; this.wall[i] = n > 0.58 ? WALL.DIRT : WALL.STONE; }
+      else if (skyCell(Math.floor(x / CELL_W), Math.floor(y / CELL_H))) this.fg[i] = TILE.VOID;
     }
     // open exits merge neighbouring rooms into one space: extend the lower/left room's interior
     for (const r of this.rooms) for (const e of r.exits || []) if (e.open) {
@@ -75,12 +91,12 @@ export class World {
     // zone fill
     for (const r of this.rooms) {
       const rng = makeRng(S * 131 + hashStr(r.id));
-      (r.zone === 'hub' ? fillHub : fillCatacombs)(this, r, rng);
+      ({ hub: fillHub, catacombs: fillCatacombs, roofs: fillRoofs })[r.zone](this, r, rng);
     }
     // exits
     for (const r of this.rooms) for (const e of r.exits || []) if (!e.open) this._carveExit(r, this.byId[e.to], e.gate);
     // guaranteed routes inside catacomb rooms: every exit joined to the room's anchor
-    for (const r of this.rooms) if (r.zone === 'catacombs') {
+    for (const r of this.rooms) if (r.zone === 'catacombs' || r.zone === 'roofs') {
       const rng = makeRng(S * 17 + hashStr(r.id));
       for (const p of r.exitPts) this._worm(r, p, r.anchor, rng);
     }
@@ -97,7 +113,8 @@ export class World {
   _carveExit(a, b, gate) {
     const rng = this.rng, tiles = [];
     const horiz = b.cx >= a.cx + a.w || a.cx >= b.cx + b.w;
-    const zoneWall = (r) => r.zone === 'hub' ? WALL.STONE : WALL.CRYPT;
+    const zoneWall = (r) => r.zone === 'hub' ? WALL.STONE : r.zone === 'roofs' ? WALL.ATTIC : WALL.CRYPT;
+    const wallOf = (x, y) => y < 0 ? WALL.CRYPT : (a.zone === 'roofs' || b.zone === 'roofs') ? WALL.ATTIC : zoneWall(a);
     if (horiz) {
       const [L, R] = b.cx >= a.cx + a.w ? [a, b] : [b, a];
       const lo = Math.max(L.y0, R.y0) + 4, hi = Math.min(L.y1, R.y1) - 9;
@@ -118,19 +135,29 @@ export class World {
     // solid tiles of the tunnel become air, or planks nearest the declaring room for a gate
     const solidTiles = tiles.filter(([x, y]) => isSolid(this.get(x, y)));
     const gateSet = new Set();
-    if (gate) {
-      const dist = ([x, y]) => horiz ? Math.min(Math.abs(x - a.x1), Math.abs(x - a.x0))
-        : a.zone === 'hub' ? GROUND_TOP - y : Math.min(Math.abs(y - a.y1), Math.abs(y - a.y0));
+    const dist = ([x, y]) => horiz ? Math.min(Math.abs(x - a.x1), Math.abs(x - a.x0))
+      : a.zone === 'hub' ? GROUND_TOP - y : Math.min(Math.abs(y - a.y1), Math.abs(y - a.y0));
+    if (gate === 'dash' || gate === 'flame') {
       const keys = [...new Set(solidTiles.map(dist))].sort((p, q) => p - q).slice(0, 3);
       for (const t of solidTiles) if (keys.includes(dist(t))) gateSet.add(t);
-      this.gates.push({ from: a.id, to: b.id, tiles: [...gateSet] });
+      this.gates.push({ from: a.id, to: b.id, kind: gate, tiles: [...gateSet] });
+    } else if (gate === 'wind') {
+      // a curtain of wind three tiles thick across the tunnel, blowing back toward a
+      const keys = [...new Set(tiles.map(dist))].sort((p, q) => p - q).slice(1, 4);
+      const band = tiles.filter(t => keys.includes(dist(t)));
+      const xs = band.map(t => t[0]), ys = band.map(t => t[1]);
+      const away = horiz ? Math.sign((b.x0 + b.x1) - (a.x0 + a.x1)) : Math.sign((b.y0 + b.y1) - (a.y0 + a.y1));
+      const w = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), fx: horiz ? -away * 1500 : 0, fy: horiz ? 0 : away * 1500, wall: true };
+      this.winds.push(w);
+      this.gates.push({ from: a.id, to: b.id, kind: 'wind', tiles: band, wind: w });
     }
+    const gateTile = gate === 'flame' ? (a.zone === 'catacombs' || b.zone === 'catacombs' ? TILE.WEB : TILE.THORN) : TILE.PLANK;
     for (const t of tiles) {
       const [x, y] = t;
-      if (gateSet.has(t)) { this.fg[this.idx(x, y)] = TILE.PLANK; this.wall[this.idx(x, y)] = WALL.PLANK; }
+      if (gateSet.has(t)) { this.fg[this.idx(x, y)] = gateTile; this.wall[this.idx(x, y)] = gate === 'dash' ? WALL.PLANK : wallOf(x, y); }
       else if (isSolid(this.get(x, y)) || this.get(x, y) === TILE.WATER) {
         this.fg[this.idx(x, y)] = TILE.AIR;
-        if (this.getWall(x, y) === WALL.NONE || y <= GROUND_TOP) this.wall[this.idx(x, y)] = zoneWall(y < 0 ? { zone: 'catacombs' } : a);
+        if (this.getWall(x, y) === WALL.NONE || y <= GROUND_TOP) this.wall[this.idx(x, y)] = wallOf(x, y);
       }
     }
   }
@@ -145,13 +172,13 @@ export class World {
       x = Math.max(r.x0 + 2, Math.min(r.x1 - 2, x)); y = Math.max(minY, Math.min(r.y1 - 2, y));
       for (let j = -2; j <= 1; j++) for (let i = -2; i <= 1; i++) {
         const t = this.get(x + i, y + j);
-        if (isSolid(t) && t !== TILE.PLANK || t === TILE.WATER) this.fg[this.idx(x + i, y + j)] = TILE.AIR;
+        if (isSolid(t) && t !== TILE.PLANK && !isBurnable(t) || t === TILE.WATER) this.fg[this.idx(x + i, y + j)] = TILE.AIR;
       }
     }
   }
 
   clear(x0, y0, x1, y1) {
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (this.get(x, y) !== TILE.PLANK) this.fg[this.idx(x, y)] = TILE.AIR;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const t = this.get(x, y); if (t !== TILE.PLANK && !isBurnable(t)) this.fg[this.idx(x, y)] = TILE.AIR; }
   }
 
   floorBelow(x, y, minY) { while (y > minY && !isSolid(this.get(x, y - 1))) y--; return y; }
@@ -163,7 +190,8 @@ export class World {
       const minY = r.water ? r.waterLine + 1 : r.y0 + 1;
       const fy = Math.max(minY, this.floorBelow(ax, r.anchor.y, minY));
       this.clear(ax - 2, fy, ax + 2, fy + 5);
-      for (let x = ax - 2; x <= ax + 2; x++) if (!isSolid(this.get(x, fy - 1))) { this.fg[this.idx(x, fy - 1)] = TILE.STONE; }
+      const base = r.zone === 'roofs' ? TILE.COPPER : TILE.STONE;
+      for (let x = ax - 2; x <= ax + 2; x++) if (!isSolid(this.get(x, fy - 1))) { this.fg[this.idx(x, fy - 1)] = base; }
       this.lanterns.push({ x: ax, y: fy + 2, color: 'amber', lit: false, mount: 'great', t: rng() * 10, great: true, id: c.great, locked: !!c.boss });
     }
     for (const [kind, id] of c.items || []) {
@@ -177,10 +205,14 @@ export class World {
       while (placed < n && guard++ < 400) {
         const x = r.x0 + 2 + Math.floor(rng() * (r.x1 - r.x0 - 4)), y = r.y0 + 2 + Math.floor(rng() * (r.y1 - r.y0 - 4));
         const grounded = kind === 'crawler' || kind === 'spitter';
-        if (grounded ? !(isSolid(this.get(x, y - 1)) && this.open(x, y + 1, 1)) : !this.open(x, y, 1)) continue;
+        if (grounded ? !(isSolid(this.get(x, y - 1)) && this.open(x, y + 1, 1)) : !this.open(x, y, kind === 'moth' ? 2 : 1)) continue;
+        if (!grounded && this.windAt(x, y)) continue;
         if (r.water && y <= r.waterLine + 1) continue;
         if (Math.hypot(x - r.anchor.x, y - r.anchor.y) < 6 && c.great) continue;
-        this.spawns.push({ kind, x, y, room: r.id }); placed++;
+        if (kind === 'moth') { // a moth swarm: five around one spot
+          for (let k = 0; k < 5; k++) this.spawns.push({ kind, x: x + (k % 3) - 1, y: y + Math.floor(k / 3) - 1 + (k > 2 ? 1 : 0), room: r.id });
+        } else this.spawns.push({ kind, x, y, room: r.id });
+        placed++;
       }
     }
   }
@@ -194,9 +226,10 @@ export class World {
 
 export function hashStr(s) { let h = 2166136261; for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return (h >>> 0) % 100000; }
 
-// surface decoration shared by both zones: grass, flowers, mushrooms, crystals, vines
+// surface decoration shared by the zones: grass, flowers, mushrooms, crystals, vines
 function decorate(w, r, rng) {
   const cat = r.zone === 'catacombs';
+  if (r.zone === 'roofs') return decorateRoofs(w, r, rng);
   for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) {
     if (w.get(x, y) !== TILE.AIR) continue;
     const below = w.get(x, y - 1), above = w.get(x, y + 1);
@@ -210,5 +243,20 @@ function decorate(w, r, rng) {
     const side = w.get(x - 1, y) === TILE.STONE ? 0 : w.get(x + 1, y) === TILE.STONE ? 1 : -1;
     if (side >= 0 && !isSolid(below) && rng() < (cat ? 0.06 : 0.03)) w.decor.push({ kind: 'crystal', x, y, v: rng(), side, hue: Math.floor(rng() * 3) });
     if ((above === TILE.STONE || above === TILE.DIRT || above === TILE.BONE) && rng() < 0.16) w.decor.push({ kind: 'vine', x, y, v: rng(), len: 2 + Math.floor(rng() * 5) });
+  }
+}
+
+// rooftops: moss tufts and flowers on ledges, ivy hanging under eaves, no cave crystals
+function decorateRoofs(w, r, rng) {
+  for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) {
+    if (w.get(x, y) !== TILE.AIR || w.windAt(x, y)) continue;
+    const below = w.get(x, y - 1), above = w.get(x, y + 1);
+    const used = w.lanterns.some(l => l.x === x && Math.abs(l.y - y) < 2) || w.items.some(i => i.x === x && Math.abs(i.y - y) < 2);
+    if ((below === TILE.BRICK || below === TILE.SLATE || below === TILE.COPPER) && !used) {
+      const q = rng();
+      if (q < 0.1) w.decor.push({ kind: 'flower', x, y, v: rng(), hue: Math.floor(rng() * 5) });
+      else if (q < 0.3) w.decor.push({ kind: 'tuft', x, y, v: rng() });
+    }
+    if ((above === TILE.BRICK || above === TILE.WOOD) && rng() < 0.08) w.decor.push({ kind: 'vine', x, y, v: rng(), len: 2 + Math.floor(rng() * 4) });
   }
 }
