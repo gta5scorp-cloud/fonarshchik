@@ -134,7 +134,7 @@ export class SerpentBoss {
       const s = this.segs[k], p = this.segs[k - 1], dx = s.x - p.x, dy = s.y - p.y, d = Math.hypot(dx, dy) || 1;
       if (d > GAP) { s.x = p.x + dx / d * GAP; s.y = p.y + dy / d * GAP; }
     }
-    if (this.active && !player.dashing) {
+    if (this.active) {
       if (Math.hypot(player.x - this.x, player.y - this.y) < this.r + 3) player.hurt(1);
       else for (let k = 1; k < N; k++) { const s = this.segs[k]; if (Math.hypot(player.x - s.x, player.y - s.y) < 8 - k * 0.3 + 3) { player.hurt(1); break; } }
     }

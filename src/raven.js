@@ -152,6 +152,6 @@ export class RavenBoss {
         break;
     }
     this._clamp();
-    if (Math.hypot(player.x - this.x, player.y - this.y) < this.r + 3 && !player.dashing) player.hurt(1);
+    if (Math.hypot(player.x - this.x, player.y - this.y) < this.r + 3) player.hurt(1);
   }
 }

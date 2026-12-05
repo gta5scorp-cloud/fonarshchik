@@ -10,6 +10,7 @@ import { SerpentBoss } from './serpent.js';
 import { ShadeBoss } from './shade.js';
 import { BOSSES } from './map.js';
 import { makeRng } from './rng.js';
+import { fightUpdate, armBoss, addPoise, NOVA_R, NOVA_DMG, POISE, SLOW_K } from './fight.js';
 import { LINES, SHOP } from './dialogue.js';
 import { RESIDENTS, MEMORIES, ECHOES, memoryOf } from './story.js';
 
@@ -35,7 +36,9 @@ export class Game {
     const d = saveData;
     this.player = new Player(0, 0);
     this.player.onBreak = (x, y) => { this.broken.add(key(x, y)); this.events.push({ type: 'break', x, y }); };
-    this.player.onHurt = () => this.events.push({ type: 'hurt' });
+    this.player.onHurt = () => { this.events.push({ type: 'hurt' }); this.heat = Math.max(0, this.heat - 0.35); };
+    this.player.onShield = (up) => this.events.push({ type: up ? 'shield' : 'shieldBreak', x: this.player.x, y: this.player.y });
+    this.heat = 0; this.heatIdle = 0; this.trail = []; this.rammed = new Set(); this.slowT = 0; this.dodgeCd = 0;
     if (d) this._apply(d);
     this._placeAt(this.lastGreat);
     const make = (id, Cls, dead) => {
@@ -44,6 +47,7 @@ export class Game {
       b.id = id; b.title = BOSSES[id].title;
       b.onDefeat = () => this._bossDefeated(id);
       b.onEvent = (type, name) => this.events.push({ type: 'boss', what: type, name, boss: id });
+      armBoss(b);
       return b;
     };
     this.spider = make('spider', SpiderBoss, d && d.boss);
@@ -71,6 +75,7 @@ export class Game {
     const embers = [...this.collected].filter(id => id.startsWith('ember')).length;
     this.combat.fireRate = 3.2 + embers * EMBER_RATE;
     this.combat.pink = this.player.abilities.has('pink');
+    this.combat.split = this.player.abilities.has('split');
   }
 
   // lanterns per district: { zone: { lit, total } } (Great lanterns not counted)
@@ -209,13 +214,14 @@ export class Game {
 
   buy(id) {
     const item = SHOP.find(s => s.id === id), p = this.player;
-    if (!item || this.bought.has(id) || p.sparks < item.price) return false;
+    if (!item || this.bought.has(id) || p.sparks < item.price || (item.need && !p.abilities.has(item.need))) return false;
     p.sparks -= item.price; this.bought.add(id);
     if (id === 'map') this.knownMap = true;
     if (id === 'map-roofs') this.knownRoofs = true;
     if (id === 'map-clock') this.knownClock = true;
     if (id === 'shard') this._gainShard();
     if (id === 'flash') { this.player.abilities.add('flash'); this.say('flashGot'); }
+    if (id === 'shield' || id === 'blaze' || id === 'split') { this.player.abilities.add(id); this.say(id + 'Got'); this._powerUp(); if (id === 'shield') this.player.shieldT = 99; }
     this.events.push({ type: 'buy', id });
     this.save();
     return true;
@@ -226,16 +232,20 @@ export class Game {
     const p = this.player;
     if (!p.abilities.has('flash') || this.flashCd > 0) return false;
     this.flashCd = FLASH_CD;
+    // full heat turns it into a Сверхновая: wider, much heavier, and it breaks a boss's poise
+    const nova = this.heat >= 1, R = nova ? NOVA_R : FLASH_R, DMG = nova ? NOVA_DMG : FLASH_DMG;
+    if (nova) this.heat = 0;
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
-      if (d > FLASH_R) continue;
-      e.hp -= FLASH_DMG; e.flash = 0.2; e.kx = dx / (d || 1) * 120; e.ky = dy / (d || 1) * 120;
-      if (e.hp <= 0) { e.alive = false; this.combat.drop(e); if (this.combat.onKill) this.combat.onKill(e); }
+      if (d > R) continue;
+      e.hp -= DMG; e.flash = 0.2; e.kx = dx / (d || 1) * (nova ? 220 : 120); e.ky = dy / (d || 1) * (nova ? 220 : 120);
+      if (nova) { e.guard = false; e.stagger = 1.5; }
+      this.combat._killCheck(e);
     }
-    for (const b of this.bosses) if (b.alive && b.active && Math.hypot(b.x - p.x, b.y - p.y) < FLASH_R + b.r) b.onHit(FLASH_DMG * 2);
-    this.combat.shots = this.combat.shots.filter(s => !(s.hostile && Math.hypot(s.x - p.x, s.y - p.y) < FLASH_R));
-    this.events.push({ type: 'flash', x: p.x, y: p.y });
+    for (const b of this.bosses) if (b.alive && b.active && Math.hypot(b.x - p.x, b.y - p.y) < R + b.r) { b.onHit(DMG * 2); if (nova) addPoise(this, b, POISE); }
+    this.combat.shots = this.combat.shots.filter(s => !(s.hostile && Math.hypot(s.x - p.x, s.y - p.y) < R));
+    this.events.push({ type: nova ? 'nova' : 'flash', x: p.x, y: p.y });
     return true;
   }
 
@@ -330,8 +340,8 @@ export class Game {
     this.bundle = p.sparks > 0 ? { x: p.x, y: p.y, amount: p.sparks } : null;
     p.sparks = 0; p.hp = p.maxHp; p.inv = 1.5; this.stats.deaths++;
     this.events.push({ type: 'death', x: p.x, y: p.y });
-    this.combat.shots.length = 0;
-    for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); } // the arena resets
+    this.combat.shots.length = 0; this.heat = 0; this.trail = []; this.slowT = 0;
+    for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); b.stun = 0; b.poise = 0; } // the arena resets
     this._placeAt(this.lastGreat);
     this._spawnEnemies();
     this.save();
@@ -341,6 +351,7 @@ export class Game {
   update(dt, input = {}) {
     if (this.dialogue) return;
     const p = this.player, w = this.world;
+    if (this.slowT > 0) { this.slowT -= dt; dt *= SLOW_K; } // a perfect dodge: time slows for a moment
     this.time += dt; this.stats.time += dt;
     this.flashCd = Math.max(0, (this.flashCd || 0) - dt);
     if (input.flash) this._flash();
@@ -357,10 +368,12 @@ export class Game {
     }
     for (const b of this.bosses) {
       if (!b.active && Math.hypot(b.x - p.x, b.y - p.y) > ACTIVE * 1.5) continue;
+      if (b.stun > 0 && b.hp > 0) { b.stun -= dt; b.t = (b.t || 0) + dt * 0.15; if (b.active) live.push(b); continue; } // stunned: frozen and open
       b.update(dt, ctx);
       if (b.alive && b.active) live.push(b);
     }
     this.combat.update(dt, p, live, w);
+    fightUpdate(this, dt, live);
     this._burn(dt);
 
     // lanterns
@@ -380,7 +393,7 @@ export class Game {
       }
     }
     // pendulums: the bob hurts
-    if (!p.dashing) for (const pd of w.pendulums) {
+    for (const pd of w.pendulums) {
       if (Math.abs(pd.x - p.x) > 220 || Math.abs(pd.y - p.y) > 260) continue;
       const b = this.pendulum(pd);
       if (Math.hypot(b.x - p.x, b.y - p.y) < 9) { p.hurt(1); break; }

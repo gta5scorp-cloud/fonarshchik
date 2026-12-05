@@ -72,6 +72,8 @@ let flashQueued = false, dashQueued = null, dashPid = null, dashPressT = -9;
 const cam = { x: 0, y: 0 };
 let mode = 'title', game = null, renderer = null, t = 0;
 let confirm = false, banner = null, toast = null, shopMsg = null, flash = 0, shake = 0, deathFade = 0, freeze = 0, beat = 0;
+const popups = []; // floating words over the fight: УКЛОН, ОГЛУШЁН...
+const pop = (text, x, y, color) => { popups.push({ text, x, y, t: 0, color }); if (popups.length > 6) popups.shift(); };
 let canContinue = false, lastBurnSound = 0, memory = null, prologue = null, ending = null;
 const PINK = [255, 120, 190];
 
@@ -91,6 +93,7 @@ function wire() {
   c.onHit = (e) => { sound.play('hit'); ps().emit('spark', e.x, e.y, 3, { c: [255, 200, 120] }); };
   c.onKill = (e) => { freeze = Math.max(freeze, 0.05); sound.play('kill'); ps().emit('darkspark', e.x, e.y, 18); ps().emit('burst', e.x, e.y, 10, { c: [190, 120, 255] }); };
   c.onBurn = (e) => ps().emit('spark', e.x, e.y, 4, { c: [255, 120, 190] });
+  c.onBlock = (e) => { sound.play('reflect'); ps().emit('spark', e.x + (e.face || 1) * 5, e.y, 4, { c: [200, 220, 255] }); };
   c.onPickup = (k) => { sound.play('pickup'); ps().emit('spark', game.player.x, game.player.y, 2, { c: k === 'heal' ? [255, 120, 140] : [255, 220, 120] }); };
 }
 
@@ -303,6 +306,16 @@ function handleEvents() {
         for (let a = 0; a < 40; a++) ps.emit('burst', e.x + Math.cos(a / 40 * 6.283) * 8, e.y + Math.sin(a / 40 * 6.283) * 8, 1, { c: [255, 240, 170], override: { vx: Math.cos(a / 40 * 6.283) * 160, vy: Math.sin(a / 40 * 6.283) * 160 } });
         break;
       case 'ending': startEnding(); break;
+      case 'dodge': sound.play('dodge'); pop('УКЛОН!', e.x, e.y - 12, [170, 230, 255]); ps.emit('burst', e.x, e.y, 24, { c: [170, 220, 255] }); break;
+      case 'reflect': sound.play('reflect'); ps.emit('spark', e.x, e.y, 6, { c: [255, 230, 140] }); break;
+      case 'ram': sound.play('ram'); shake = Math.max(shake, e.boss ? 0.25 : 0.15); freeze = Math.max(freeze, 0.04); ps.emit('burst', e.x, e.y, 14, { c: [255, 210, 140] }); break;
+      case 'stun': sound.play('stun'); shake = Math.max(shake, 0.35); flash = Math.max(flash, 0.25); freeze = Math.max(freeze, 0.15); pop('ОГЛУШЁН!', e.x, e.y - 24, [255, 230, 120]); break;
+      case 'nova': sound.play('nova'); flash = 0.8; shake = Math.max(shake, 0.5); freeze = Math.max(freeze, 0.12); pop('СВЕРХНОВАЯ!', e.x, e.y - 14, [255, 240, 190]);
+        for (let a = 0; a < 72; a++) ps.emit('burst', e.x, e.y, 1, { c: a % 3 ? [255, 220, 140] : [255, 255, 240], override: { vx: Math.cos(a / 72 * 6.283) * 260, vy: Math.sin(a / 72 * 6.283) * 260 } });
+        break;
+      case 'heatFull': sound.play('heat'); ps.emit('ember', game.player.x, game.player.y, 14, { c: [255, 230, 160] }); break;
+      case 'shield': sound.play('shield'); break;
+      case 'shieldBreak': sound.play('shieldBreak'); ps.emit('burst', e.x, e.y, 20, { c: [200, 230, 255] }); shake = Math.max(shake, 0.15); break;
       case 'hurt': sound.play('hurt'); shake = Math.max(shake, 0.25); freeze = Math.max(freeze, 0.08); break;
       case 'buy': break;
     }
@@ -368,7 +381,7 @@ function sceneState(playing) {
   const pink = p.abilities.has('pink');
   const roofs = g.room && g.room.zone === 'roofs';
   return {
-    player: hide ? null : { x: p.x, y: p.y, rgb: pink ? PINK : null },
+    player: hide ? null : { x: p.x, y: p.y, rgb: pink ? PINK : null, hot: g.heat >= 1 },
     wind: roofs ? 0.45 + Math.sin(t * 0.6) * 0.35 + Math.sin(t * 1.7) * 0.15 : 0,
     lights,
     drawBase: (c, cm, tt) => {
@@ -390,6 +403,7 @@ function sceneState(playing) {
       for (const it of items) drawItem(c, it, cm, tt);
       if (g.bundle) drawBundle(c, g.bundle, cm, tt);
       drawShots(c, g.combat, cm, tt);
+      drawFightFx(c, g, cm, tt, hide);
       drawPickups(c, g.combat, cm, tt);
       for (const o of sleepers) drawSleeperGlow(c, o.x - cm.x, o.y - cm.y, tt);
       for (const o of pends) drawPendulum(c, o.pd.x - cm.x, o.pd.y - cm.y, o.b.x - cm.x, o.b.y - cm.y, false, tt);
@@ -408,6 +422,26 @@ function sceneState(playing) {
       }
     },
   };
+}
+
+// the fight's own marks: the fire trail, the ring of the shield, stars round a stunned boss
+function drawFightFx(c, g, cm, tt, hide) {
+  for (const f of g.trail) {
+    const k = f.t / 1.3, x = Math.round(f.x - cm.x), y = Math.round(f.y - cm.y), h = 1 + Math.round(k * 3 + Math.sin(tt * 20 + f.x) * 1.2);
+    c.fillStyle = `rgba(255,${120 + Math.round(100 * k)},60,${0.35 + 0.5 * k})`; c.fillRect(x - 1, y - h + 1, 3, h);
+    c.fillStyle = `rgba(255,240,190,${0.6 * k})`; c.fillRect(x, y - h + 1, 1, Math.max(1, h - 1));
+  }
+  const p = g.player;
+  if (!hide && p.shield) {
+    for (let k = 0; k < 24; k++) { const an = k / 24 * 6.283 + tt * 1.5, rr = 8 + Math.sin(tt * 3 + k) * 0.4; c.fillStyle = k % 6 === 0 ? 'rgba(240,250,255,0.95)' : 'rgba(160,210,255,0.55)'; c.fillRect(Math.round(p.x - cm.x + Math.cos(an) * rr), Math.round(p.y - cm.y + Math.sin(an) * rr), 1, 1); }
+  }
+  for (const b of g.bosses) {
+    if (!(b.stun > 0) || !b.alive) continue;
+    for (let k = 0; k < 5; k++) {
+      const an = tt * 4 + k * 1.2566, x = Math.round(b.x - cm.x + Math.cos(an) * (b.r + 4)), y = Math.round(b.y - cm.y - b.r - 4 + Math.sin(an) * 3);
+      c.fillStyle = 'rgb(255,240,150)'; c.fillRect(x, y - 1, 1, 3); c.fillRect(x - 1, y, 3, 1);
+    }
+  }
 }
 
 // ghost walls shimmer: slow drifting motes over the tiles (brighter once the flame has the ghost light)
@@ -511,6 +545,18 @@ function frame(now) {
     const gr = uctx.createRadialGradient(view.w / 2, view.h / 2, Math.min(view.w, view.h) * 0.3, view.w / 2, view.h / 2, Math.max(view.w, view.h) * 0.6);
     gr.addColorStop(0, 'rgba(170,16,40,0)'); gr.addColorStop(1, `rgba(170,16,40,${0.4 + 0.3 * k})`);
     uctx.fillStyle = gr; uctx.fillRect(0, 0, view.w, view.h);
+  }
+  if (mode === 'play' && game.slowT > 0) { // a dodge: the world goes cold and still for a breath
+    const k = Math.min(1, game.slowT / 0.15);
+    const gr = uctx.createRadialGradient(view.w / 2, view.h / 2, Math.min(view.w, view.h) * 0.25, view.w / 2, view.h / 2, Math.max(view.w, view.h) * 0.7);
+    gr.addColorStop(0, 'rgba(120,180,255,0)'); gr.addColorStop(1, `rgba(120,180,255,${0.28 * k})`);
+    uctx.fillStyle = gr; uctx.fillRect(0, 0, view.w, view.h);
+  }
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const o = popups[i]; o.t += dt; if (o.t > 1.1) { popups.splice(i, 1); continue; }
+    if (mode !== 'play') continue;
+    const a = o.t < 0.8 ? 1 : 1 - (o.t - 0.8) / 0.3, col = a > 0.5 ? o.color : o.color.map(v => Math.round(v * 0.6));
+    drawText(uctx, o.text, Math.round(o.x - cf.x), Math.round(o.y - cf.y - o.t * 14), { color: col, outline: [20, 8, 34], align: 'center' });
   }
   if (deathFade > 0) { uctx.fillStyle = `rgba(8,3,20,${Math.min(1, deathFade * 1.3)})`; uctx.fillRect(0, 0, view.w, view.h); }
   if (mode === 'title') { uctx.fillStyle = 'rgba(8,3,20,0.35)'; uctx.fillRect(0, 0, view.w, view.h); }

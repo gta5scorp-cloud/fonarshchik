@@ -18,7 +18,8 @@ export class Combat {
     this.rng = rng; this.shots = []; this.pickups = [];
     this.fireRate = 3.2; this.range = 56; this.damage = 1; this.cd = 0;
     this.pink = false; // the pink flame: sparks set shadows alight (damage over time)
-    this.onHit = null; this.onKill = null; this.onFire = null; this.onPickup = null; this.onBurn = null;
+    this.onHit = null; this.onKill = null; this.onFire = null; this.onPickup = null; this.onBurn = null; this.onBlock = null;
+    this.frame = []; this.reflected = 0; this.hot = false; this.split = false; // read by fight.js each frame
   }
 
   spawnHostile(x, y, vx, vy, gravity = true) { this.shots.push({ x, y, vx, vy, t: 0, hostile: true, g: gravity }); }
@@ -33,7 +34,25 @@ export class Combat {
   }
 
   _killCheck(e) {
-    if (e.hp <= 0 && e.alive) { e.alive = false; if (!e.noDrop) this.drop(e); if (this.onKill) this.onKill(e); }
+    if (e.hp <= 0 && e.alive) { e.alive = false; if (!e.noDrop) this.drop(e); this.frame.push({ e, kill: true }); if (this.onKill) this.onKill(e); }
+  }
+
+  // a hostile shot turned round by a dash: gold, fast, toward the nearest shadow
+  _reflect(s, enemies) {
+    let best = null, bd = 160;
+    for (const e of enemies) { if (!e.alive || e.hidden) continue; const d = Math.hypot(e.x - s.x, e.y - s.y); if (d < bd) { bd = d; best = e; } }
+    const sp = 260, dx = best ? best.x - s.x : -s.vx, dy = best ? best.y - s.y : -s.vy, d = Math.hypot(dx, dy) || 1;
+    s.hostile = false; s.reflect = true; s.g = false; s.t = 0; s.vx = dx / d * sp; s.vy = dy / d * sp;
+    this.reflected++;
+  }
+  // Расщепление: a spark that strikes splits in two, each seeking another shadow nearby
+  _split(hit, s, enemies) {
+    const near = enemies.filter(e => e !== hit && e.alive && !e.hidden && Math.hypot(e.x - hit.x, e.y - hit.y) < 64)
+      .sort((a, b) => Math.hypot(a.x - hit.x, a.y - hit.y) - Math.hypot(b.x - hit.x, b.y - hit.y)).slice(0, 2);
+    for (let k = 0; k < 2; k++) {
+      const e = near[k], a = e ? Math.atan2(e.y - hit.y, e.x - hit.x) : Math.atan2(s.vy, s.vx) + (k ? 0.9 : -0.9);
+      this.shots.push({ x: hit.x + Math.cos(a) * ((hit.r || 4) + 2), y: hit.y + Math.sin(a) * ((hit.r || 4) + 2), vx: Math.cos(a) * 200, vy: Math.sin(a) * 200, t: 0.8, hostile: false, child: true, pink: s.pink, hot: s.hot });
+    }
   }
 
   update(dt, player, enemies, world) {
@@ -48,7 +67,7 @@ export class Combat {
       }
       if (best) {
         const dx = best.x - player.x, dy = best.y - player.y, d = Math.hypot(dx, dy) || 1;
-        this.shots.push({ x: player.x, y: player.y, vx: dx / d * SHOT_SPEED, vy: dy / d * SHOT_SPEED, t: 0, hostile: false, pink: this.pink });
+        this.shots.push({ x: player.x, y: player.y, vx: dx / d * SHOT_SPEED, vy: dy / d * SHOT_SPEED, t: 0, hostile: false, pink: this.pink, hot: this.hot });
         this.cd = 1 / this.fireRate;
         if (this.onFire) this.onFire();
       } else this.cd = 0;
@@ -65,12 +84,18 @@ export class Combat {
         const [tx, ty] = tileOf(s.x, s.y);
         if (isSolid(world.get(tx, ty))) { dead = true; s.hitWall = true; break; }
         if (s.hostile) {
-          if (Math.hypot(player.x - s.x, player.y - s.y) < 5) { player.hurt(1); dead = true; }
+          const near = Math.hypot(player.x - s.x, player.y - s.y);
+          if (player.dashing && near < 9) { this._reflect(s, enemies); player.dodged = true; break; } // a dash turns it back
+          if (near < 5) { player.hurt(1); dead = true; }
         } else {
           for (const e of enemies) {
             if (!e.alive || e.hidden) continue;
             if (Math.hypot(e.x - s.x, e.y - s.y) < (e.r || 4) + 1) {
-              if (e.onHit) e.onHit(this.damage, s); else { e.hp -= this.damage; e.flash = 0.1; e.kx = s.vx / SHOT_SPEED * 40; e.ky = s.vy / SHOT_SPEED * 40; }
+              if (e.guard && s.vx * (e.face || 1) < 0 && !s.reflect) { dead = true; if (this.onBlock) this.onBlock(e, s); break; } // the shield takes it
+              const dmg = s.reflect ? 3 : (s.child ? 1 : this.damage) * (s.hot ? 2 : 1);
+              if (e.onHit) e.onHit(dmg, s); else { e.hp -= dmg; e.flash = 0.1; e.kx = s.vx / SHOT_SPEED * 40; e.ky = s.vy / SHOT_SPEED * 40; }
+              this.frame.push({ e, s });
+              if (this.split && !s.child && !s.reflect) this._split(e, s, enemies);
               if (s.pink) e.burn = 2.4;
               if (this.onHit) this.onHit(e, s);
               this._killCheck(e);

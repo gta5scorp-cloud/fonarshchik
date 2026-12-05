@@ -111,6 +111,6 @@ export class SpiderBoss {
         break;
     }
     this.x = Math.max(minX, Math.min(maxX, this.x));
-    if (Math.hypot(player.x - this.x, player.y - this.y) < this.r + 2 && !player.dashing) player.hurt(1);
+    if (Math.hypot(player.x - this.x, player.y - this.y) < this.r + 2) player.hurt(1);
   }
 }

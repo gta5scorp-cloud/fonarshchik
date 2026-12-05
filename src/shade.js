@@ -151,7 +151,7 @@ export class ShadeBoss {
     this.hands = this.hands.filter(h => h.t < 1.1);
     for (const h of this.hands) h.up = h.t < 0 ? 0 : h.t < 0.18 ? h.t / 0.18 : h.t < 0.7 ? 1 : Math.max(0, 1 - (h.t - 0.7) / 0.4);
 
-    if (!player.dashing) {
+    {
       if (Math.hypot(player.x - this.x, player.y - this.y) < this.r + 4) player.hurt(1);
       else if (this.beam && this.beamDist(player) < BEAM_W / 2 + 3) player.hurt(1);
       else for (const h of this.hands) if (h.up > 0.3 && Math.abs(player.x - h.x) < 7 && player.y < h.y && player.y > h.y - 46 * h.up) { player.hurt(1); break; }

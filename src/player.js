@@ -10,6 +10,7 @@ export const R = 3;               // collision half-size, px
 export const INV_TIME = 1.0;      // s of invulnerability after a hit
 export const WATER_TICK = 0.8;    // s in water per lost pip
 export const START_HP = 4;
+export const SHIELD_T = 8;      // s to grow the shield back
 
 export const tileOf = (x, y) => [Math.floor(x / TS), -Math.floor(y / TS) - 1];
 
@@ -22,7 +23,8 @@ export class Player {
     this.sparks = 0;           // currency carried
     this.waterT = 0; this.inWater = false; this.time = 0;
     this.onBreak = null;       // (tx, ty) when a plank breaks
-    this.onHurt = null;
+    this.onHurt = null; this.onShield = null;
+    this.shield = 0; this.shieldT = 0; this.dodged = false;
   }
 
   get dead() { return this.hp <= 0; }
@@ -38,7 +40,11 @@ export class Player {
   }
 
   hurt(n = 1) {
-    if (this.inv > 0 || this.dead) return false;
+    if (this.dead) return false;
+    if (this.dashT > 0) { this.dodged = true; return false; } // a dash through the blow: a dodge (fight.js)
+    if (this.inv > 0) return false;
+    this.shieldT = 0;
+    if (this.shield > 0) { this.shield = 0; this.inv = 0.8; if (this.onShield) this.onShield(false); return false; } // the ring of light takes it
     this.hp = Math.max(0, this.hp - n);
     this.inv = INV_TIME;
     if (this.onHurt) this.onHurt(n);
@@ -52,6 +58,8 @@ export class Player {
     this.time += dt;
     this.inv = Math.max(0, this.inv - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
+    // Щит пламени grows back after a while without a wound
+    if (this.abilities.has('shield') && !this.shield) { this.shieldT += dt; if (this.shieldT >= SHIELD_T) { this.shield = 1; if (this.onShield) this.onShield(true); } }
     const [tx, ty] = tileOf(this.x, this.y);
     this.inWater = world.get(tx, ty) === TILE.WATER;
     const bubble = this.abilities.has('bubble');

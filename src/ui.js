@@ -101,8 +101,12 @@ export class UI {
       put(ctx, disc(9, 'rgba(255,190,100,0.3)', 'rgba(255,240,200,0.4)'), hx, bot - 52);
     }
     if (g.player.abilities.has('flash')) { // the sun button
-      const b = this.flashButton(view), ready = !(g.flashCd > 0);
-      put(ctx, disc(b.r, ready ? 'rgba(90,60,20,0.6)' : 'rgba(30,14,44,0.5)', ready ? 'rgba(255,240,150,0.95)' : 'rgba(120,90,140,0.7)'), b.x, b.y);
+      const b = this.flashButton(view), ready = !(g.flashCd > 0), nova = ready && g.heat >= 1;
+      if (nova) { // a Сверхновая waits: a burning halo round the sun
+        const rr = b.r + 3 + Math.round(Math.sin(t * 8) * 1.5);
+        for (let a = 0; a < 32; a++) { ctx.fillStyle = a % 2 ? 'rgba(255,250,220,0.9)' : 'rgba(255,170,60,0.8)'; ctx.fillRect(Math.round(b.x + Math.cos(a / 32 * 6.283 + t * 2) * rr), Math.round(b.y + Math.sin(a / 32 * 6.283 + t * 2) * rr), 1, 1); }
+      }
+      put(ctx, disc(b.r, nova ? 'rgba(140,70,20,0.7)' : ready ? 'rgba(90,60,20,0.6)' : 'rgba(30,14,44,0.5)', ready ? 'rgba(255,240,150,0.95)' : 'rgba(120,90,140,0.7)'), b.x, b.y);
       ctx.fillStyle = ready ? 'rgb(255,230,120)' : 'rgb(140,120,160)';
       ctx.fillRect(b.x - 2, b.y - 2, 5, 5);
       for (let a = 0; a < 8; a++) { const r = 5 + (ready && Math.floor(t * 4) % 2 ? 1 : 0); ctx.fillRect(Math.round(b.x + Math.cos(a * 0.785) * r), Math.round(b.y + Math.sin(a * 0.785) * r), 1, 1); }
@@ -289,8 +293,16 @@ export class UI {
       const full = i < p.hp, hurt = p.inv > 0 && i === p.hp && Math.sin(t * 30) > 0;
       ctx.drawImage(pipSprite(full || hurt, full && Math.floor(t * 6 + i) % 3 === 0), 6 + i * 9, hy);
     }
+    // heat: a thin bar of fire under the flames; full, it flickers white-hot
+    const HW = Math.max(34, p.maxHp * 9 - 2), hk = Math.min(1, g.heat || 0), full = hk >= 1;
+    ctx.fillStyle = 'rgb(30,12,36)'; ctx.fillRect(6, hy + 11, HW + 2, 4);
+    if (hk > 0) {
+      const f = Math.round(HW * hk), hotT = full && Math.floor(t * 10) % 2;
+      ctx.fillStyle = full ? (hotT ? 'rgb(255,250,220)' : 'rgb(255,210,120)') : 'rgb(230,110,40)'; ctx.fillRect(7, hy + 12, f, 2);
+      ctx.fillStyle = full ? 'rgb(255,255,255)' : 'rgb(255,190,90)'; ctx.fillRect(7, hy + 12, f, 1);
+    }
     if (g.shards % 4) { // partial shard progress, as small gems
-      for (let i = 0; i < 4; i++) { ctx.fillStyle = i < g.shards % 4 ? 'rgb(255,140,60)' : 'rgb(60,34,70)'; ctx.fillRect(7 + i * 4, hy + 11, 3, 2); }
+      for (let i = 0; i < 4; i++) { ctx.fillStyle = i < g.shards % 4 ? 'rgb(255,140,60)' : 'rgb(60,34,70)'; ctx.fillRect(HW + 12 + i * 4, hy + 12, 3, 2); }
     }
     sparkIcon(ctx, 7, hy + 16, t);
     drawText(ctx, String(p.sparks), 15, hy + 15, { color: GOLD, outline: OUT, align: 'left' });
@@ -313,9 +325,13 @@ export class UI {
       drawText(ctx, boss.title || 'ПАУЧИХА-ТЕНЬ', cx, y - 10, { color: [[255, 170, 230], [200, 80, 200]], outline: OUT, align: 'center' });
       ctx.fillStyle = 'rgb(20,8,30)'; ctx.fillRect(x - 1, y - 1, w + 2, 6);
       ctx.fillStyle = 'rgb(60,20,60)'; ctx.fillRect(x, y, w, 4);
-      const f = Math.round(w * boss.hp / boss.maxHp);
-      ctx.fillStyle = 'rgb(220,60,170)'; ctx.fillRect(x, y, f, 4);
-      ctx.fillStyle = 'rgb(255,170,230)'; ctx.fillRect(x, y, f, 1);
+      const f = Math.round(w * boss.hp / boss.maxHp), stun = boss.stun > 0;
+      ctx.fillStyle = stun ? 'rgb(255,220,110)' : 'rgb(220,60,170)'; ctx.fillRect(x, y, f, 4);
+      ctx.fillStyle = stun ? 'rgb(255,250,210)' : 'rgb(255,170,230)'; ctx.fillRect(x, y, f, 1);
+      // poise: how close the boss is to breaking
+      const pz = stun ? boss.stun / 2.6 : Math.min(1, (boss.poise || 0) / (boss.poiseMax || 14));
+      if (pz > 0) { ctx.fillStyle = stun ? 'rgb(255,240,150)' : 'rgb(255,200,90)'; ctx.fillRect(x, y + 5, Math.round(w * pz), 1); }
+      if (stun && Math.sin(t * 8) > -0.3) drawText(ctx, 'ОГЛУШЁН - БЕЙ!', cx, y - 20, { color: [255, 230, 120], outline: OUT, align: 'center' });
     }
   }
 
@@ -336,14 +352,15 @@ export class UI {
 
   shop(ctx, view, t, s, g, cx) {
     ctx.fillStyle = 'rgba(8,3,20,0.5)'; ctx.fillRect(0, 0, view.w, view.h);
-    const w = Math.min(view.w - 16, 230), h = 80 + SHOP.length * 30, x = cx - w / 2, y = Math.floor(view.h * 0.5 - h / 2);
+    const RH = view.h < 360 ? 24 : 28, w = Math.min(view.w - 16, 236), h = 80 + SHOP.length * RH, x = cx - w / 2, y = Math.max(4, Math.floor(view.h * 0.5 - h / 2));
     panel(ctx, x, y, w, h, true);
     drawText(ctx, 'ЛАВКА ФОНАРЩИКА', cx, y + 8, { color: GOLD, align: 'center' });
     sparkIcon(ctx, cx - 14, y + 22, t);
     drawText(ctx, String(g.player.sparks), cx - 6, y + 21, { color: GOLD, align: 'left' });
     SHOP.forEach((it, i) => {
-      const iy = y + 38 + i * 30, sold = g.bought.has(it.id), can = !sold && g.player.sparks >= it.price;
-      drawText(ctx, it.name, x + 10, iy + 4, { color: sold ? [120, 110, 150] : WHITE, align: 'left' });
+      const iy = y + 38 + i * RH, sold = g.bought.has(it.id), locked = it.need && !g.player.abilities.has(it.need), can = !sold && !locked && g.player.sparks >= it.price;
+      drawText(ctx, it.name, x + 10, iy + (it.desc ? 1 : 4), { color: sold ? [120, 110, 150] : WHITE, align: 'left' });
+      if (it.desc && !sold) drawText(ctx, locked ? 'НУЖЕН РЫВОК' : it.desc, x + 10, iy + 10, { color: locked ? [150, 90, 110] : [130, 115, 160], align: 'left' });
       if (sold) drawText(ctx, 'КУПЛЕНО', x + w - 10, iy + 4, { color: [140, 220, 140], align: 'right' });
       else {
         const label = String(it.price);
@@ -354,7 +371,7 @@ export class UI {
         this.rects['buy-' + it.id] = [bx, iy, bw, 16];
       }
     });
-    if (s.shopMsg && s.shopMsg.t < 1.5) drawText(ctx, s.shopMsg.text, cx, y + 38 + SHOP.length * 30 - 4, { color: s.shopMsg.ok ? GOLD : RED, align: 'center' });
+    if (s.shopMsg && s.shopMsg.t < 1.5) drawText(ctx, s.shopMsg.text, cx, y + 38 + SHOP.length * RH - 4, { color: s.shopMsg.ok ? GOLD : RED, align: 'center' });
     this.rects.leave = button(ctx, 'УЙТИ', cx, y + h - 24);
   }
 

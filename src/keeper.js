@@ -133,7 +133,7 @@ export class KeeperBoss {
       if (s.t >= 1) { if (!s.done) { s.done = true; this.shake = 0.25; this._emit('slam'); } if (s.t >= 1.6) h.strike = null; }
     }
     // contact: the hub and the hands
-    if (!player.dashing) {
+    {
       if (Math.hypot(player.x - this.x, player.y - this.y) < this.r + 3) player.hurt(1);
       else for (const h of this.hands) if (this.handDist(h, player) < h.w / 2 + 3) { player.hurt(1); break; }
     }

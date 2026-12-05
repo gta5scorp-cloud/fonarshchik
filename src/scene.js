@@ -41,8 +41,8 @@ export class SceneRenderer {
     if (this.scene.width !== view.w || this.scene.height !== view.h) this.resize(view.w, view.h);
     this.cache.budget(this.first ? 99 : 2); this.first = false;
     ambientSpawn(ps, world, cam, view, dt, this.rng);
-    const prgb = state.player && state.player.rgb;
-    if (state.player && this.rng() < dt * 40) ps.emit('trail', state.player.x + (this.rng() - 0.5) * 3, state.player.y + 1, 1, { c: prgb ? [255, 150, 200] : [255, 200, 110] });
+    const prgb = state.player && state.player.rgb, hot = state.player && state.player.hot;
+    if (state.player && this.rng() < dt * (hot ? 90 : 40)) ps.emit('trail', state.player.x + (this.rng() - 0.5) * 3, state.player.y + 1, 1, { c: hot ? [255, 240, 190] : prgb ? [255, 150, 200] : [255, 200, 110] });
     ps.update(dt, wind);
 
     const outdoors = -(cam.y + view.h * 0.5) / 8 > 2;
@@ -58,7 +58,7 @@ export class SceneRenderer {
     const extra = [...garlandLights(world, cam, view, t), ...ps.lights(), ...(state.lights || [])];
     const smooth = [];
     if (state.player) {
-      extra.push({ x: state.player.x, y: state.player.y, rgb: prgb ? [1, 0.62, 0.82] : [1, 0.86, 0.55], r: 22, noMap: true });
+      extra.push({ x: state.player.x, y: state.player.y, rgb: hot ? [1, 0.95, 0.75] : prgb ? [1, 0.62, 0.82] : [1, 0.86, 0.55], r: hot ? 30 : 22, noMap: true });
       smooth.push({ x: state.player.x, y: state.player.y, rgb: prgb ? [0.95, 0.55, 0.75] : [0.95, 0.8, 0.5], r: 64 });
     }
     this.lighting.update(world, cam, view.w, view.h, t, extra);

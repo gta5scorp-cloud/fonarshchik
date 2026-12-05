@@ -148,10 +148,14 @@ export function drawShots(ctx, combat, cam, t) {
       ctx.fillStyle = 'rgb(120,40,170)'; ctx.fillRect(x - 1, y - 1, 3, 3);
       ctx.fillStyle = 'rgb(230,120,255)'; ctx.fillRect(x - 1, y - 1, 2, 2);
       ctx.fillStyle = 'rgba(200,80,255,0.4)'; ctx.fillRect(x - Math.round(s.vx * 0.02), y - Math.round(s.vy * 0.02), 2, 2);
+    } else if (s.reflect) { // a shot turned back by a dodge: a gold dart with a long tail
+      const tx = Math.round(s.vx * 0.02), ty = Math.round(s.vy * 0.02);
+      ctx.fillStyle = 'rgba(255,200,80,0.5)'; for (let k = 1; k <= 3; k++) ctx.fillRect(x - Math.round(tx * k / 2), y - Math.round(ty * k / 2), 2, 2);
+      ctx.fillStyle = 'rgb(255,250,210)'; ctx.fillRect(x - 1, y - 1, 3, 3); ctx.fillStyle = 'rgb(255,200,90)'; ctx.fillRect(x, y, 1, 1);
     } else {
-      const tx = Math.round(s.vx * 0.015), ty = Math.round(s.vy * 0.015);
-      ctx.fillStyle = s.pink ? 'rgba(255,90,170,0.6)' : 'rgba(255,170,60,0.5)'; ctx.fillRect(x - tx, y - ty, 1, 1); ctx.fillRect(x - (tx >> 1), y - (ty >> 1), 1, 1);
-      ctx.fillStyle = s.pink ? 'rgb(255,215,240)' : 'rgb(255,240,180)'; ctx.fillRect(x, y, 2, 2);
+      const tx = Math.round(s.vx * 0.015), ty = Math.round(s.vy * 0.015), sz = s.child ? 1 : s.hot ? 3 : 2;
+      ctx.fillStyle = s.hot ? 'rgba(255,240,170,0.7)' : s.pink ? 'rgba(255,90,170,0.6)' : 'rgba(255,170,60,0.5)'; ctx.fillRect(x - tx, y - ty, 1, 1); ctx.fillRect(x - (tx >> 1), y - (ty >> 1), s.hot ? 2 : 1, s.hot ? 2 : 1);
+      ctx.fillStyle = s.hot ? 'rgb(255,255,235)' : s.pink ? 'rgb(255,215,240)' : 'rgb(255,240,180)'; ctx.fillRect(x - (sz > 2 ? 1 : 0), y - (sz > 2 ? 1 : 0), sz, sz);
     }
   }
 }

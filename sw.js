@@ -7,7 +7,7 @@ const FILES = [
   './icons/icon-180.png',
   './icons/icon-512.png',
   './src/actors-art.js',
-  './src/settings.js', './src/music.js',
+  './src/settings.js', './src/music.js', './src/fight.js',
   './src/zones/lighthouse.js',
   './src/zones/crystal.js',
   './src/ending.js',
