@@ -71,7 +71,7 @@ const joy = new Joystick();
 let flashQueued = false, dashQueued = null, dashPid = null, dashPressT = -9;
 const cam = { x: 0, y: 0 };
 let mode = 'title', game = null, renderer = null, t = 0;
-let confirm = false, banner = null, toast = null, shopMsg = null, flash = 0, shake = 0, deathFade = 0;
+let confirm = false, banner = null, toast = null, shopMsg = null, flash = 0, shake = 0, deathFade = 0, freeze = 0, beat = 0;
 let canContinue = false, lastBurnSound = 0, memory = null, prologue = null, ending = null;
 const PINK = [255, 120, 190];
 
@@ -89,7 +89,7 @@ function wire() {
   let lastShot = 0;
   c.onFire = () => { if (t - lastShot > 0.12) { lastShot = t; sound.play('shot'); } };
   c.onHit = (e) => { sound.play('hit'); ps().emit('spark', e.x, e.y, 3, { c: [255, 200, 120] }); };
-  c.onKill = (e) => { sound.play('kill'); ps().emit('darkspark', e.x, e.y, 18); ps().emit('burst', e.x, e.y, 10, { c: [190, 120, 255] }); };
+  c.onKill = (e) => { freeze = Math.max(freeze, 0.05); sound.play('kill'); ps().emit('darkspark', e.x, e.y, 18); ps().emit('burst', e.x, e.y, 10, { c: [190, 120, 255] }); };
   c.onBurn = (e) => ps().emit('spark', e.x, e.y, 4, { c: [255, 120, 190] });
   c.onPickup = (k) => { sound.play('pickup'); ps().emit('spark', game.player.x, game.player.y, 2, { c: k === 'heal' ? [255, 120, 140] : [255, 220, 120] }); };
 }
@@ -269,7 +269,7 @@ function handleEvents() {
         else if (e.what === 'attack' && (e.name === 'web' || e.name === 'feathers')) sound.play('web');
         else if (e.what === 'attack' && e.name === 'dive') sound.play('dash');
         else if (e.what === 'attack' && e.name === 'gust') { sound.wind(); shake = Math.max(shake, 0.3); }
-        else if (e.what === 'defeat') { sound.play('defeat'); sound.bossMusic(false); shake = 0.8; flash = 0.8; ps.emit('darkspark', game.player.x, game.player.y - 30, 60); }
+        else if (e.what === 'defeat') { freeze = 0.35; sound.play('defeat'); sound.bossMusic(false); shake = 0.8; flash = 0.8; ps.emit('darkspark', game.player.x, game.player.y - 30, 60); }
         break;
       }
       case 'burn': {
@@ -303,7 +303,7 @@ function handleEvents() {
         for (let a = 0; a < 40; a++) ps.emit('burst', e.x + Math.cos(a / 40 * 6.283) * 8, e.y + Math.sin(a / 40 * 6.283) * 8, 1, { c: [255, 240, 170], override: { vx: Math.cos(a / 40 * 6.283) * 160, vy: Math.sin(a / 40 * 6.283) * 160 } });
         break;
       case 'ending': startEnding(); break;
-      case 'hurt': sound.play('hurt'); shake = Math.max(shake, 0.25); break;
+      case 'hurt': sound.play('hurt'); shake = Math.max(shake, 0.25); freeze = Math.max(freeze, 0.08); break;
       case 'buy': break;
     }
     if (e.type === 'dialogue' || (game.dialogue && mode === 'play')) mode = 'dialogue';
@@ -455,8 +455,11 @@ function frame(now) {
 
   if (mode === 'play') {
     const input = { stick: joy.vec, dash: dashQueued, flash: flashQueued };
-    dashQueued = null; flashQueued = false;
-    game.update(dt, input);
+    // a hit-stop: the world holds its breath for a few frames on a kill, a wound, a fallen boss
+    if (freeze > 0) freeze -= dt; else { dashQueued = null; flashQueued = false; game.update(dt, input); }
+    // one flame left: the heart beats and the edges of the dark turn red
+    const p1 = game.player;
+    if (p1.hp === 1 && p1.maxHp > 1 && !p1.dead) { beat -= dt; if (beat <= 0) { beat = 1.15; sound.play('heart'); } } else beat = 0;
     if (game.player.dashing) renderer.ps.emit('trail', game.player.x, game.player.y, 3, { c: game.player.abilities.has('pink') ? [255, 170, 215] : [255, 230, 160] });
     windFx(dt);
     handleEvents();
@@ -502,6 +505,12 @@ function frame(now) {
   sctx.drawImage(buf, -Math.round((cf.x - ci.x) * S), -Math.round((cf.y - ci.y) * S), buf.width * S, buf.height * S);
   uctx.clearRect(0, 0, view.w, view.h);
   if (flash > 0) { uctx.fillStyle = `rgba(255,240,200,${flash * (settings.flashes ? 0.5 : 0.12)})`; uctx.fillRect(0, 0, view.w, view.h); }
+  if (mode === 'play' && game.player.hp === 1 && game.player.maxHp > 1 && !game.player.dead) {
+    const k = Math.max(0, 1 - Math.abs(beat - 1.1) * 5) + Math.max(0, 1 - Math.abs(beat - 0.9) * 6) * 0.6;
+    const gr = uctx.createRadialGradient(view.w / 2, view.h / 2, Math.min(view.w, view.h) * 0.3, view.w / 2, view.h / 2, Math.max(view.w, view.h) * 0.6);
+    gr.addColorStop(0, 'rgba(170,16,40,0)'); gr.addColorStop(1, `rgba(170,16,40,${0.4 + 0.3 * k})`);
+    uctx.fillStyle = gr; uctx.fillRect(0, 0, view.w, view.h);
+  }
   if (deathFade > 0) { uctx.fillStyle = `rgba(8,3,20,${Math.min(1, deathFade * 1.3)})`; uctx.fillRect(0, 0, view.w, view.h); }
   if (mode === 'title') { uctx.fillStyle = 'rgba(8,3,20,0.35)'; uctx.fillRect(0, 0, view.w, view.h); }
   // the shade's eclipse: everything sinks into the dark but a little ring round the flame

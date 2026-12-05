@@ -200,6 +200,7 @@ export class UI {
       this.rects.journal = button(ctx, 'ДНЕВНИК', cx, y + 96, 1, true);
       this.rects.settings = button(ctx, 'НАСТРОЙКИ', cx, y + 124);
       this.rects.menu = button(ctx, 'В МЕНЮ', cx, y + 152);
+      this.progressTable(ctx, view, g, cx, y + 176, bot);
       this.soundButton(ctx, view, s.muted);
     }
     if (mode === 'map') this.map(ctx, view, t, g, top, bot, cx);
@@ -207,6 +208,25 @@ export class UI {
     if (mode === 'shop') this.shop(ctx, view, t, s, g, cx);
     if (mode === 'memory') this.memory(ctx, view, t, s.memory, top, bot, cx);
     if (mode === 'journal') this.journal(ctx, view, t, g, top, bot, cx);
+  }
+
+  // how far the journey has gone: a total, then a line per district the flame has reached
+  progressTable(ctx, view, g, cx, y, bot) {
+    const c = g.completion(), order = ['hub', 'catacombs', 'roofs', 'clock', 'crystal', 'lighthouse'];
+    const rows = order.filter(z => c.zones[z] && c.zones[z].seen > 0);
+    if (y + 22 + rows.length * 10 > bot - 4) return;
+    drawText(ctx, 'ПРОЙДЕНО ' + c.pct + '%', cx, y, { color: GOLD, outline: OUT, align: 'center' });
+    const w = Math.min(view.w - 16, 240), x0 = cx - w / 2;
+    ctx.fillStyle = 'rgba(8,3,20,0.55)'; ctx.fillRect(x0 - 6, y + 8, w + 12, 18 + rows.length * 10);
+    drawText(ctx, 'КОМНАТЫ', x0 + w - 52, y + 12, { color: [110, 95, 140], align: 'right' });
+    drawText(ctx, 'ФОНАРИ', x0 + w, y + 12, { color: [110, 95, 140], align: 'right' });
+    rows.forEach((z, i) => {
+      const Z = c.zones[z], yy = y + 23 + i * 10, full = Z.seen === Z.rooms && Z.lit === Z.lanterns && Z.got === Z.items;
+      const col = full ? [255, 220, 140] : DIM;
+      drawText(ctx, ZONE_NAMES[z], x0, yy, { color: col, outline: OUT, align: 'left' });
+      drawText(ctx, Z.seen + '/' + Z.rooms, x0 + w - 52, yy, { color: col, outline: OUT, align: 'right' });
+      if (Z.lanterns) drawText(ctx, Z.lit + '/' + Z.lanterns, x0 + w, yy, { color: col, outline: OUT, align: 'right' });
+    });
   }
 
   // settings: one row per option; ranges get - and + and a bar of pips, toggles flip on a tap

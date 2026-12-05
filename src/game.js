@@ -84,6 +84,21 @@ export class Game {
     }
     return out;
   }
+  // the whole journey in one number, and per district: lanterns, rooms seen, finds taken
+  completion() {
+    const st = this.lanternStats(), zones = {};
+    for (const r of this.world.rooms) {
+      const z = zones[r.zone] || (zones[r.zone] = { rooms: 0, seen: 0, lit: 0, lanterns: 0, items: 0, got: 0 });
+      z.rooms++; if (this.visited.has(r.id)) z.seen++;
+    }
+    for (const [k, v] of Object.entries(st)) if (zones[k]) { zones[k].lit = v.lit; zones[k].lanterns = v.total; }
+    for (const i of this.world.items) { const r = this.world.roomAt(i.x, i.y), z = r && zones[r.zone]; if (z) { z.items++; if (this.collected.has(i.id)) z.got++; } }
+    let have = 0, need = 0;
+    for (const z of Object.values(zones)) { have += z.seen + z.lit + z.got; need += z.rooms + z.lanterns + z.items; }
+    have += this.woke.size + this.memories.size + this.echoes.size + (5 - this.bosses.length);
+    need += RESIDENTS.length + MEMORIES.length + ECHOES.length + 5;
+    return { zones, pct: Math.floor(100 * have / Math.max(1, need)) };
+  }
   // what the sky panorama shows: rings on the Lighthouse, districts whose windows burn again
   progress() {
     const st = this.lanternStats(), done = (z) => !!st[z] && st[z].lit === st[z].total;

@@ -110,6 +110,7 @@ export class Sound {
       case 'talk': this._tone(380 + Math.random() * 140, 'square', t, 0.04, 0.025); break;
       case 'caw': this._sweep(720, 380, 'sawtooth', t, 0.22, 0.09); this._sweep(680, 330, 'sawtooth', t + 0.26, 0.28, 0.08); this._noise(t, 0.5, 0.08, 1400, 2); break;
       case 'burn': this._noise(t, 0.18, 0.07, 2200, 1.5, 'bandpass', 900); break;
+      case 'heart': this._sweep(110, 55, 'sine', t, 0.14, 0.22); this._sweep(100, 50, 'sine', t + 0.22, 0.12, 0.15); break;
       case 'ui': this._tone(880, 'sine', t, 0.08, 0.05); break;
       case 'chime': for (const [i, f] of [392, 587.33, 783.99].entries()) { this._tone(f, 'sine', t + i * 0.02, 2.2, 0.08); this._tone(f * 2.76, 'sine', t + i * 0.02, 0.8, 0.02); } break;
       case 'echo': for (const [i, f] of [659.25, 783.99, 987.77, 1318.5].entries()) { this._tone(f, 'sine', t + i * 0.18, 1.8, 0.05); this._tone(f * 1.003, 'sine', t + i * 0.18 + 0.05, 1.8, 0.03); } break;

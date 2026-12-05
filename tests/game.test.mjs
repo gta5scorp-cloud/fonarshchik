@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../src/game.js';
 import { parseSave, KEY } from '../src/save.js';
+import * as STORY from '../src/story.js';
 
 const mem = () => { let s = null; return { load: () => s, save: (v) => { s = v; }, get raw() { return s; } }; };
 const lpx = (l) => ({ x: l.x * 8 + 4, y: -(l.y + 1) * 8 + 4 });
@@ -383,4 +384,18 @@ test('Vera sleeps in her crystal in the heart of the mountain', () => {
   assert.equal(g.world.roomAt(g.vera.x, g.vera.y).id, 'cr-heart');
   g.player.x = g.vera.x * 8 + 4; g.player.y = -g.vera.y * 8 - 14; step(g, 1);
   assert.equal(g.dialogue && g.dialogue.key, 'veraFound');
+});
+
+test('completion: a fresh game is near 0%, everything done is 100%', () => {
+  const g = new Game(1, mem());
+  const c0 = g.completion();
+  assert.ok(c0.pct < 10, 'fresh ' + c0.pct);
+  assert.ok(c0.zones.hub && c0.zones.catacombs && c0.zones.lighthouse);
+  for (const r of g.world.rooms) g.visited.add(r.id);
+  for (const l of g.world.lanterns) l.lit = true;
+  for (const i of g.world.items) g.collected.add(i.id);
+  for (const k of ['spider', 'raven', 'keeper', 'serpent', 'shade']) g[k] = null;
+  const { RESIDENTS, MEMORIES, ECHOES } = STORY;
+  RESIDENTS.forEach(r => g.woke.add(r.id)); MEMORIES.forEach(m => g.memories.add(m.id)); ECHOES.forEach(e => g.echoes.add(e.id));
+  assert.equal(g.completion().pct, 100);
 });
