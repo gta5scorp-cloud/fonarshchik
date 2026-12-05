@@ -19,6 +19,7 @@ import { RESIDENTS, MEMORIES, memoryOf } from './story.js';
 import { drawText } from './font.js';
 import { Prologue, LAND } from './prologue.js';
 import { Ending, HOME } from './ending.js';
+import { loadSettings, saveSettings, changeSetting } from './settings.js';
 import { drawVeraCrystal, drawLens } from './actors-art.js';
 const RES = Object.fromEntries(RESIDENTS.map(r => [r.id, r]));
 const FAMILY = {
@@ -58,6 +59,14 @@ resize();
 
 const sound = new Sound();
 const ui = new UI();
+const settings = loadSettings();
+let settingsFrom = 'title';
+function applySettings() {
+  ui.settings = settings;
+  sound.setVolumes(settings);
+  screen.style.filter = settings.bright ? `brightness(${1 + settings.bright * 0.12}) saturate(${1 + settings.bright * 0.03})` : '';
+}
+applySettings();
 const joy = new Joystick();
 let flashQueued = false, dashQueued = null, dashPid = null, dashPressT = -9;
 const cam = { x: 0, y: 0 };
@@ -142,6 +151,8 @@ function act(a) {
     case 'zoom-out': ui.minimap.zoom(-1, view); break;
     case 'legend': ui.minimap.legend = !ui.minimap.legend; break;
     case 'sound': sound.toggle(); break;
+    case 'settings': settingsFrom = mode; mode = 'settings'; break;
+    case 'settings-back': mode = settingsFrom; break;
     case 'resume': mode = 'play'; break;
     case 'journal': mode = 'journal'; break;
     case 'travel': mode = 'travel'; break;
@@ -159,6 +170,12 @@ function act(a) {
     case 'new-confirmed': store.clear(); load(true); startPrologue(); break;
     case 'advance': game.advanceDialogue(); if (!game.dialogue) mode = 'play'; else sound.play('talk'); break;
     default:
+      if (a.startsWith('set-')) {
+        const [, key, dir] = a.split('-');
+        changeSetting(settings, key, dir === 'dec' ? -1 : 1); saveSettings(settings); applySettings();
+        if (key === 'shake' && settings.shake) shake = 0.4;
+        break;
+      }
       if (a.startsWith('go-')) { if (game.travel(a.slice(3))) { centerCam(true); flash = 0.7; sound.play('chime'); renderer.ps.emit('burst', game.player.x, game.player.y, 40, { c: [255, 220, 140] }); } mode = 'play'; break; }
       if (a.startsWith('mem-')) { memory = { idx: +a.slice(4), page: 0, t: 0, from: 'journal' }; mode = 'memory'; break; }
       if (a.startsWith('buy-')) {
@@ -424,7 +441,7 @@ function windFx(dt) {
   if (r && r.gust > 0) for (let i = 0; i < 6; i++) ps.emit('wind', cam.x + (r.gustDir > 0 ? 0 : view.w) + (Math.random() - 0.5) * 20, cam.y + Math.random() * view.h, 1, { c: [220, 230, 255], override: { vx: r.gustDir * (260 + Math.random() * 120), vy: (Math.random() - 0.5) * 10, life: 1.2, ph: 2.5 } });
 }
 
-const uiState = () => ({ memory, joy, dashPressT, game, muted: sound.muted, canContinue, confirm, banner, toast, shopMsg });
+const uiState = () => ({ settings, memory, joy, dashPressT, game, muted: sound.muted, canContinue, confirm, banner, toast, shopMsg });
 const rv = { w: 0, h: 0 };
 const rview = () => { rv.w = view.w + 1; rv.h = view.h + 1; rv.safeTop = view.safeTop; rv.safeBot = view.safeBot; return rv; };
 
@@ -472,7 +489,7 @@ function frame(now) {
   }
 
   // a shake is a smooth wobble, not per-frame noise
-  const sx = shake > 0 ? Math.sin(t * 61) * 3 * shake : 0, sy = shake > 0 ? Math.cos(t * 53) * 3 * shake : 0;
+  const sh = settings.shake ? shake : 0, sx = sh > 0 ? Math.sin(t * 61) * 3 * sh : 0, sy = sh > 0 ? Math.cos(t * 53) * 3 * sh : 0;
   const cf = { x: cam.x + sx, y: cam.y + sy }, ci = { x: Math.floor(cf.x), y: Math.floor(cf.y) };
   const S = view.scale;
   ctx.clearRect(0, 0, buf.width, buf.height);
@@ -484,7 +501,7 @@ function frame(now) {
   sctx.setTransform(1, 0, 0, 1, 0, 0);
   sctx.drawImage(buf, -Math.round((cf.x - ci.x) * S), -Math.round((cf.y - ci.y) * S), buf.width * S, buf.height * S);
   uctx.clearRect(0, 0, view.w, view.h);
-  if (flash > 0) { uctx.fillStyle = `rgba(255,240,200,${flash * 0.5})`; uctx.fillRect(0, 0, view.w, view.h); }
+  if (flash > 0) { uctx.fillStyle = `rgba(255,240,200,${flash * (settings.flashes ? 0.5 : 0.12)})`; uctx.fillRect(0, 0, view.w, view.h); }
   if (deathFade > 0) { uctx.fillStyle = `rgba(8,3,20,${Math.min(1, deathFade * 1.3)})`; uctx.fillRect(0, 0, view.w, view.h); }
   if (mode === 'title') { uctx.fillStyle = 'rgba(8,3,20,0.35)'; uctx.fillRect(0, 0, view.w, view.h); }
   // the shade's eclipse: everything sinks into the dark but a little ring round the flame

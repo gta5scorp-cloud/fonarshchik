@@ -175,6 +175,7 @@ export class Game {
   travelSpots() { return this.world.lanterns.filter(l => l.great && l.lit && !l.locked).map(l => ({ id: l.id, name: this.world.roomAt(l.x, l.y).name })); }
   travel(id) {
     if (!this.travelSpots().some(s => s.id === id)) return false;
+    for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); } // a fight left behind starts over
     this._placeAt(id); this.lastGreat = id;
     this.player.hp = this.player.maxHp;
     this._spawnEnemies(); this.combat.shots.length = 0;

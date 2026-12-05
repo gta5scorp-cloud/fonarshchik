@@ -171,3 +171,11 @@ test('the mountain: caves behind the dial, the lake guards the heart, the Lighth
   assert.ok(world.lens && world.lens.y < 0);
   for (const g of ['rift', 'scales', 'heart', 'lens']) assert.ok(world.lanterns.some(l => l.great && l.id === g), g);
 });
+
+test('no lantern hangs in the open air: every tile lantern has a ceiling or a wall beside it', () => {
+  for (const l of world.lanterns) {
+    if (l.great || l.mount !== 'tile') continue;
+    const s = (dx, dy) => isSolid(world.get(l.x + dx, l.y + dy));
+    assert.ok(s(0, 1) || s(-1, 0) || s(1, 0), `lantern at ${l.x},${l.y} floats`);
+  }
+});

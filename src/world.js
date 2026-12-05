@@ -110,6 +110,7 @@ export class World {
     for (const r of this.rooms) if (r.flood) for (let y = r.y0; y <= r.floodLine; y++) for (let x = r.x0; x <= r.x1; x++) if (this.get(x, y) === TILE.AIR) this.fg[this.idx(x, y)] = TILE.WATER;
     for (const r of this.rooms) this._content(r);
     this._residents();
+    this._settle();
     this.start = { x: this.npcs[0].x + 4, y: GROUND_TOP + 3 };
     for (const r of this.rooms) {
       const rng = makeRng(S * 53 + hashStr(r.id));
@@ -225,6 +226,48 @@ export class World {
         placed++;
       }
     }
+  }
+
+  // carving (exits, worms, hollows) runs after the zones placed their props: anything that lost
+  // what held it moves to the nearest spot with support, or goes
+  _settle() {
+    const sol = (x, y) => isSolid(this.get(x, y));
+    const free = (x, y) => this.get(x, y) === TILE.AIR;
+    const held = (x, y) => free(x, y) && (sol(x, y + 1) || sol(x - 1, y) || sol(x + 1, y));
+    const gate = new Set(this.gates.flatMap(g => g.tiles.map(([x, y]) => x + ',' + y)));
+    const keep = [];
+    for (const l of this.lanterns) {
+      if (l.great || l.mount !== 'tile') { keep.push(l); continue; }
+      const br = this.decor.find(d => d.kind === 'bracket' && d.x === l.x && d.y === l.y);
+      let spot = held(l.x, l.y) ? [l.x, l.y] : null;
+      if (!spot) {
+        const room = this.roomAt(l.x, l.y);
+        for (let rad = 1; rad <= 8 && !spot; rad++) for (let dy = -rad; dy <= rad && !spot; dy++) for (let dx = -rad; dx <= rad; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+          const x = l.x + dx, y = l.y + dy;
+          if (!held(x, y) || gate.has(x + ',' + y) || this.roomAt(x, y) !== room) continue;
+          if (this.lanterns.some(o => o !== l && Math.abs(o.x - x) + Math.abs(o.y - y) < 4)) continue;
+          spot = [x, y]; break;
+        }
+      }
+      if (!spot) { if (br) this.decor.splice(this.decor.indexOf(br), 1); continue; }
+      [l.x, l.y] = spot; keep.push(l);
+      const side = sol(l.x - 1, l.y) ? 0 : sol(l.x + 1, l.y) ? 1 : -1;
+      if (side < 0) { if (br) this.decor.splice(this.decor.indexOf(br), 1); } // hangs from above
+      else if (br) { br.x = l.x; br.y = l.y; br.side = side; }
+      else this.decor.push({ kind: 'bracket', x: l.x, y: l.y, v: 0.5, side });
+    }
+    this.lanterns = keep;
+    // the upper town's terraces stand on tall timber stilts down to whatever is below
+    for (const d of this.decor) if (d.kind === 'supports' && this.roomAt(d.x, d.y)?.zone === 'hub') {
+      let n = 0; while (n < 70 && !sol(d.x + 1, d.y - n) && !sol(d.x + d.w - 2, d.y - n)) n++;
+      d.len = n; d.span = n + 2;
+    }
+    this.decor = this.decor.filter(d => {
+      if (d.kind === 'spire') return sol(d.x, d.up ? d.y - 1 : d.y + 1) && sol(d.x + 1, d.up ? d.y - 1 : d.y + 1);
+      if (d.kind === 'pigeon') return sol(d.x, d.y - 1);
+      return true;
+    });
   }
 
   // residents asleep in the dark: on a floor beside the room's anchor (in the hub's upper rooms, on a

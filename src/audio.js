@@ -17,6 +17,10 @@ export class Sound {
     this.master = this.ac.createGain();
     this.master.gain.value = this.muted ? 0 : 0.7;
     this.master.connect(this.ac.destination);
+    // two buses under the master: the music beds and every sound effect, each with its own volume
+    this.musicBus = this.ac.createGain(); this.musicBus.connect(this.master);
+    this.sfx = this.ac.createGain(); this.sfx.connect(this.master);
+    this.setVolumes(this.vol || { music: 7, sfx: 8 });
     const len = this.ac.sampleRate * 2;
     this.noise = this.ac.createBuffer(1, len, this.ac.sampleRate);
     const d = this.noise.getChannelData(0);
@@ -30,10 +34,18 @@ export class Sound {
     try { localStorage.setItem('fonar.muted', this.muted ? '1' : '0'); } catch { }
     if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.7, this.ac.currentTime, 0.05);
   }
+  // music and sfx 0..10 (10 is a little louder than the original mix)
+  setVolumes(v) {
+    this.vol = { music: v.music, sfx: v.sfx };
+    if (!this.ac) return;
+    const t = this.ac.currentTime;
+    this.musicBus.gain.setTargetAtTime((v.music / 7) ** 1.5, t, 0.05);
+    this.sfx.gain.setTargetAtTime((v.sfx / 8) ** 1.5, t, 0.05);
+  }
   suspend() { if (this.ac) this.ac.suspend(); }
   resume() { if (this.ac) this.ac.resume(); }
 
-  _tone(freq, type, t0, dur, vol, dest = this.master) {
+  _tone(freq, type, t0, dur, vol, dest = this.sfx) {
     const ac = this.ac, o = ac.createOscillator(), g = ac.createGain();
     o.type = type; o.frequency.value = freq;
     g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
@@ -57,7 +69,7 @@ export class Sound {
     const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.4;
     bp.frequency.setValueAtTime(300, t); bp.frequency.linearRampToValueAtTime(1200, t + 0.9); bp.frequency.linearRampToValueAtTime(400, t + 2);
     const g = ac.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.18, t + 0.5); g.gain.linearRampToValueAtTime(0, t + 2);
-    src.connect(bp).connect(g).connect(this.master); src.start(t); src.stop(t + 2.1);
+    src.connect(bp).connect(g).connect(this.sfx); src.start(t); src.stop(t + 2.1);
   }
 
   _noise(t0, dur, vol, freq, q = 1, type = 'bandpass', sweep = null) {
@@ -65,13 +77,13 @@ export class Sound {
     const f = ac.createBiquadFilter(); f.type = type; f.Q.value = q; f.frequency.setValueAtTime(freq, t0);
     if (sweep) f.frequency.exponentialRampToValueAtTime(sweep, t0 + dur);
     const g = ac.createGain(); g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    src.connect(f).connect(g).connect(this.master); src.start(t0, Math.random()); src.stop(t0 + dur + 0.05);
+    src.connect(f).connect(g).connect(this.sfx); src.start(t0, Math.random()); src.stop(t0 + dur + 0.05);
   }
   _sweep(f0, f1, type, t0, dur, vol) {
     const ac = this.ac, o = ac.createOscillator(), g = ac.createGain();
     o.type = type; o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
     g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    o.connect(g).connect(this.master); o.start(t0); o.stop(t0 + dur + 0.05);
+    o.connect(g).connect(this.sfx); o.start(t0); o.stop(t0 + dur + 0.05);
   }
   // short effects; each is cheap and rate-limited by the caller's events
   play(name) {
@@ -111,14 +123,14 @@ export class Sound {
     o.type = 'sawtooth'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(40, t + 1.4);
     lp.type = 'lowpass'; lp.frequency.value = 600;
     g.gain.setValueAtTime(0.2, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
-    o.connect(lp).connect(g).connect(this.master); o.start(t); o.stop(t + 1.6);
+    o.connect(lp).connect(g).connect(this.sfx); o.start(t); o.stop(t + 1.6);
   }
 
   // Per-zone ambient beds that crossfade; plus a boss layer.
   _bed(notes, type, cutoff, vol) {
     const ac = this.ac, out = ac.createGain(); out.gain.value = 0;
     const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = cutoff;
-    lp.connect(out).connect(this.master);
+    lp.connect(out).connect(this.musicBus);
     for (const [f, det] of notes) {
       const o = ac.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = det;
       const g = ac.createGain(); g.gain.value = 0.25;

@@ -371,7 +371,7 @@ export function renderChunk(world, cx, cy, createCanvas) {
     if (d.kind === 'window') drawWindow(wctx, px, py - TS, d);
     else if (d.kind === 'door') drawDoor(wctx, px, py - 2 * TS, d);
     else if (d.kind === 'flowerbox') drawFlowerbox(wctx, px, py, d);
-    else if (d.kind === 'supports') drawSupports(fctx, px, py, d);
+    else if (d.kind === 'supports') drawSupports(d.len ? wctx : fctx, px, py, d);
     else if (d.kind === 'rope') drawRope(fctx, d, toPx);
     else if (d.kind === 'broken') drawBroken(fctx, px, py, d);
     else if (d.kind === 'bracket') drawBracket(fctx, px, py, d);
@@ -513,6 +513,19 @@ function drawFlowerbox(ctx, x, y, d) {
 function drawSupports(ctx, x, y, d) {
   const T = RAMPS.wood;
   const w = d.w * TS;
+  if (d.len) {
+    // stilts: two slender posts sinking into the dusk below; an X-brace under the floor
+    const H = d.len * TS + 2, posts = [x + 6, x + w - 9], a = posts[0] + 3, b = posts[1];
+    const P = [[46, 30, 44], [70, 46, 58]], fade = (k) => P[0].map((v, i) => Math.round(v * (1 - k) + [26, 16, 40][i] * k));
+    for (let i = 0; i <= b - a; i++) { const t = i / (b - a); px(ctx, a + i, y + 3 + Math.round(t * 18), T[1], 1, 1); px(ctx, b - i, y + 3 + Math.round(t * 18), T[1], 1, 1); }
+    for (const p of posts) for (let yy = 0; yy < Math.min(H, 132); yy += 4) {
+      if (yy > 84 && (yy / 4 + Math.floor((yy - 84) / 16)) % 2) continue; // thins out and melts into the dusk
+      const k = Math.min(1, yy / 120); // lit under the terrace, a dark silhouette lower down
+      px(ctx, p, y + yy, k < 0.3 ? T[1] : fade(k), 2, 4); if (k < 0.6) px(ctx, p + 1, y + yy, k < 0.3 ? T[3] : P[1], 1, 4);
+    }
+    px(ctx, x, y, T[1], w, 3); px(ctx, x, y, T[3], w, 1);
+    return;
+  }
   for (let k = 0; k < 2; k++) {
     const sx = d.side === 0 ? x + 4 + k * Math.floor(w / 2) : x + w - 4 - k * Math.floor(w / 2);
     for (let i = 0; i < 12; i++) {

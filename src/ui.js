@@ -6,6 +6,7 @@ import { pipSprite } from './actors-art.js';
 import { MiniMap } from './minimap.js';
 import { MEMORIES, RESIDENTS, ECHOES, goal } from './story.js';
 import { drawVignette, VW, VH } from './vignette.js';
+import { ROWS } from './settings.js';
 
 const GOLD = [[255, 244, 190], [255, 160, 60]];
 const WHITE = [240, 236, 255];
@@ -74,11 +75,13 @@ const put = (ctx, img, x, y) => ctx.drawImage(img, Math.round(x - (img.width - 1
 export class UI {
   constructor() { this.rects = {}; }
 
+  // the action buttons sit in the lower right (or lower left for the left hand), normal or large
   dashButton(view) {
-    const bot = view.h - (view.safeBot || 0);
-    return { x: view.w - 34, y: bot - 40, r: 17 };
+    const bot = view.h - (view.safeBot || 0), S = this.settings || {}, big = S.big ? 1.25 : 1;
+    const m = Math.round(34 * big);
+    return { x: S.left ? m : view.w - m, y: bot - Math.round(40 * big), r: Math.round(17 * big) };
   }
-  flashButton(view) { const d = this.dashButton(view); return { x: d.x - 4, y: d.y - 44, r: 14 }; }
+  flashButton(view) { const d = this.dashButton(view), S = this.settings || {}, big = S.big ? 1.25 : 1; return { x: d.x + (S.left ? 4 : -4), y: d.y - Math.round(44 * big), r: Math.round(14 * big) }; }
   onFlash(x, y, view) { const b = this.flashButton(view); return Math.hypot(x - b.x, y - b.y) < b.r + 10; }
   // generous hit area: the whole lower-right corner around the button
   onDash(x, y, view) {
@@ -93,8 +96,9 @@ export class UI {
       put(ctx, disc(9, 'rgba(255,190,100,0.75)', 'rgba(255,240,200,0.9)'), j.knob.x, j.knob.y);
     } else if (!g.visited.has('cat-shaft')) {
       // a faint resting stick shows new players where the thumb goes
-      put(ctx, disc(24, 'rgba(30,14,54,0.2)', 'rgba(200,150,255,0.3)', true), 44, bot - 52);
-      put(ctx, disc(9, 'rgba(255,190,100,0.3)', 'rgba(255,240,200,0.4)'), 44, bot - 52);
+      const hx = this.settings && this.settings.left ? view.w - 44 : 44;
+      put(ctx, disc(24, 'rgba(30,14,54,0.2)', 'rgba(200,150,255,0.3)', true), hx, bot - 52);
+      put(ctx, disc(9, 'rgba(255,190,100,0.3)', 'rgba(255,240,200,0.4)'), hx, bot - 52);
     }
     if (g.player.abilities.has('flash')) { // the sun button
       const b = this.flashButton(view), ready = !(g.flashCd > 0);
@@ -141,6 +145,7 @@ export class UI {
     if (mode === 'title') {
       if (inside(b.sound)) return 'sound';
       if (s.confirm) return inside(R.yes) ? 'new-confirmed' : inside(R.no) ? 'confirm-cancel' : null;
+      if (inside(R.settings)) return 'settings';
       if (inside(R.cont)) return 'continue';
       if (inside(R.newg)) return 'new';
       return null;
@@ -149,9 +154,14 @@ export class UI {
       if (inside(b.sound)) return 'sound';
       if (inside(R.menu)) return 'menu';
       if (inside(R.journal)) return 'journal';
+      if (inside(R.settings)) return 'settings';
       return 'resume';
     }
     if (mode === 'memory') return 'mem-next';
+    if (mode === 'settings') {
+      for (const k of Object.keys(R)) if (k.startsWith('set-') && inside(R[k])) return k;
+      return inside(R.back) ? 'settings-back' : null;
+    }
     if (mode === 'journal') {
       for (let i = 0; i < MEMORIES.length; i++) if (inside(R['mem-' + i])) return 'mem-' + i;
       return inside(R.back) ? 'resume' : null;
@@ -171,6 +181,7 @@ export class UI {
   draw(ctx, mode, view, t, s) {
     const cx = Math.floor(view.w / 2), top = view.safeTop || 0, bot = view.h - (view.safeBot || 0);
     this.rects = {};
+    if (mode === 'settings') return this.settingsScreen(ctx, view, t, s, cx, top, bot);
     if (mode === 'title') return this.title(ctx, view, t, s, cx, top, bot);
     if (mode === 'prologue' || mode === 'ending') return;
     const g = s.game; s.mode = mode;
@@ -187,7 +198,8 @@ export class UI {
       drawText(ctx, 'ЦЕЛЬ', cx, y + 54, { color: GOLD, outline: OUT, align: 'center' });
       gl.forEach((l, i) => drawText(ctx, l, cx, y + 66 + i * 10, { color: DIM, outline: OUT, align: 'center' }));
       this.rects.journal = button(ctx, 'ДНЕВНИК', cx, y + 96, 1, true);
-      this.rects.menu = button(ctx, 'В МЕНЮ', cx, y + 124);
+      this.rects.settings = button(ctx, 'НАСТРОЙКИ', cx, y + 124);
+      this.rects.menu = button(ctx, 'В МЕНЮ', cx, y + 152);
       this.soundButton(ctx, view, s.muted);
     }
     if (mode === 'map') this.map(ctx, view, t, g, top, bot, cx);
@@ -195,6 +207,33 @@ export class UI {
     if (mode === 'shop') this.shop(ctx, view, t, s, g, cx);
     if (mode === 'memory') this.memory(ctx, view, t, s.memory, top, bot, cx);
     if (mode === 'journal') this.journal(ctx, view, t, g, top, bot, cx);
+  }
+
+  // settings: one row per option; ranges get - and + and a bar of pips, toggles flip on a tap
+  settingsScreen(ctx, view, t, s, cx, top, bot) {
+    const S = s.settings;
+    ctx.fillStyle = 'rgba(8,3,20,0.82)'; ctx.fillRect(0, 0, view.w, view.h);
+    const rowH = 24, h = ROWS.length * rowH, y0 = Math.max(top + 44, Math.floor((view.h - h) / 2) - 6);
+    drawText(ctx, 'НАСТРОЙКИ', cx, y0 - 30, { scale: 2, color: GOLD, outline: OUT, align: 'center' });
+    const W = Math.min(view.w - 16, 260), x0 = cx - W / 2;
+    ROWS.forEach((r, i) => {
+      const y = y0 + i * rowH;
+      panel(ctx, x0, y, W, rowH - 4);
+      drawText(ctx, r.label, x0 + 8, y + 6, { color: WHITE, align: 'left' });
+      const rx = x0 + W - 8;
+      if (r.max != null) {
+        const v = S[r.key], pw = r.max > 5 ? 4 : 8, bw = r.max * (pw + 1);
+        this.rects['set-' + r.key + '-inc'] = button(ctx, '+', rx - 8, y + 1, 1, v < r.max);
+        const bx = rx - 22 - bw;
+        for (let k = 0; k < r.max; k++) { ctx.fillStyle = k < v ? 'rgb(255,200,100)' : 'rgb(60,34,80)'; ctx.fillRect(bx + k * (pw + 1), y + 7, pw, 6); }
+        this.rects['set-' + r.key + '-dec'] = button(ctx, '-', bx - 14, y + 1, 1, v > 0);
+      } else {
+        const label = S[r.key] ? r.on : r.off;
+        this.rects['set-' + r.key] = button(ctx, label, rx - textWidth(label) / 2 - 8, y + 1, 1, !!S[r.key]);
+      }
+    });
+    this.rects.back = button(ctx, 'НАЗАД', cx, y0 + h + 10, 1, true);
+    drawText(ctx, 'НАСТРОЙКИ НЕ СБРАСЫВАЮТСЯ НОВОЙ ИГРОЙ', cx, Math.min(bot - 14, y0 + h + 42), { color: DIM, outline: OUT, align: 'center' });
   }
 
   soundButton(ctx, view, muted) {
@@ -220,6 +259,7 @@ export class UI {
     }
     if (s.canContinue) { this.rects.cont = button(ctx, 'ПРОДОЛЖИТЬ', cx, y, 2, true); y += 34; }
     this.rects.newg = button(ctx, 'НОВАЯ ИГРА', cx, y, s.canContinue ? 1 : 2, !s.canContinue);
+    this.rects.settings = button(ctx, 'НАСТРОЙКИ', cx, y + (s.canContinue ? 26 : 34));
     if (Math.sin(t * 3) > -0.5) drawText(ctx, 'ДЖОЙСТИК - ГДЕ УДОБНО ПАЛЬЦУ', cx, bot - 22, { color: DIM, outline: OUT, align: 'center' });
   }
 
