@@ -114,7 +114,34 @@ export class Game {
   get sparks() { return this.player.sparks; }
   get items() { return this.world.items.filter(i => !this.collected.has(i.id)); }
 
-  ctx() { return { player: this.player, world: this.world, combat: this.combat, rng: this.rng, spawn: (k, x, y) => this.enemies.push({ ...makeEnemy(k, x, y), summoned: true }) }; }
+  ctx() { return { player: this.player, world: this.world, combat: this.combat, rng: this.rng, spawn: (k, x, y) => this.enemies.push({ ...makeEnemy(k, x, y), summoned: true }), event: (e) => this.events.push(e) }; }
+
+  // what shadows leave when they fall: a Гнилушка bursts (hurting the flame and other shadows),
+  // a Друза breaks into three splinters
+  _deaths() {
+    const p = this.player, born = [];
+    for (const e of this.enemies) {
+      if (e.alive || e.done) continue;
+      e.done = true;
+      if (e.kind === 'bloat') {
+        const R = 30;
+        if (Math.hypot(p.x - e.x, p.y - e.y) < R - 4) p.hurt(1);
+        for (const o of this.enemies) {
+          if (o === e || !o.alive) continue;
+          const dx = o.x - e.x, dy = o.y - e.y, d = Math.hypot(dx, dy);
+          if (d > R) continue;
+          o.hp -= 3; o.flash = 0.15; o.kx = dx / (d || 1) * 150; o.ky = dy / (d || 1) * 150; o.stagger = 0.5;
+          this.combat._killCheck(o);
+        }
+        for (const b of this.bosses) if (b.alive && b.active && Math.hypot(b.x - e.x, b.y - e.y) < R + b.r) b.onHit(3);
+        this.events.push({ type: 'explode', x: e.x, y: e.y });
+      } else if (e.kind === 'geode') {
+        for (let k = 0; k < 3; k++) { const a = k * 2.094 + 0.3, s = makeEnemy('shardling', e.x + Math.cos(a) * 4, e.y + Math.sin(a) * 4); s.kx = Math.cos(a) * 120; s.ky = Math.sin(a) * 120; s.stagger = 0.3; s.summoned = true; born.push(s); }
+        this.events.push({ type: 'split', x: e.x, y: e.y });
+      }
+    }
+    if (born.length) this.enemies.push(...born);
+  }
 
   _apply(d) {
     const p = this.player;
@@ -374,6 +401,7 @@ export class Game {
     }
     this.combat.update(dt, p, live, w);
     fightUpdate(this, dt, live);
+    this._deaths();
     this._burn(dt);
 
     // lanterns

@@ -12,11 +12,21 @@ const STATS = {
   moth: { hp: 1, r: 3, sparks: 1 },
   cog: { hp: 4, r: 5, sparks: 4 },
   prism: { hp: 5, r: 5, sparks: 5 },
+  guard: { hp: 6, r: 5, sparks: 5 },     // Щитоносец: a shield in front, rammed to break it
+  bloat: { hp: 3, r: 5, sparks: 2 },     // Гнилушка: swells and bursts, hurting shadows too
+  swooper: { hp: 3, r: 4, sparks: 3 },   // Нырок: hangs under the eaves, dives in an arc
+  sentry: { hp: 6, r: 5, sparks: 5 },    // Часовой: a wall turret that charges a beam
+  geode: { hp: 8, r: 6, sparks: 6 },     // Друза: breaks into three splinters when it dies
+  shardling: { hp: 2, r: 3, sparks: 1 }, //   ...a splinter of it: small, fast, darting
+  wraith: { hp: 5, r: 5, sparks: 5 },    // Призрак: fades away and strikes from beside the flame
 };
 
 export function makeEnemy(kind, x, y) {
   const s = STATS[kind];
   const e = { kind, x, y, hx: x, hy: y, vx: 0, vy: 0, kx: 0, ky: 0, hp: s.hp, maxHp: s.hp, r: s.r, sparks: s.sparks, alive: true, flash: 0, t: Math.random() * 10, cd: 1 + Math.random() };
+  if (kind === 'guard') { e.face = 1; e.guard = true; e.turn = 0; e.regrow = 0; }
+  if (kind === 'wraith') { e.phase = 'show'; e.pt = 1.5 + Math.random(); e.alpha = 1; }
+  if (kind === 'shardling') { e.cd = 0.6 + Math.random() * 0.6; }
   if (kind === 'crawler') {
     const [tx, ty] = tileOf(x, y);
     e.tile = [tx, ty]; e.prev = [tx, ty]; e.n = [0, -1]; e.d = [1, 0]; e.prog = 0;
@@ -35,6 +45,18 @@ export function updateEnemy(e, dt, ctx) {
   const { player, world, combat } = ctx;
   e.t += dt; e.flash = Math.max(0, e.flash - dt);
   if (e.frozen) return;
+  // staggered (rammed, blasted): thrown back, no thoughts for a moment
+  if (e.stagger > 0) {
+    e.stagger -= dt; e.tell = 0; e.wind = 0; e.charge = 0; e.dive = 0; e.lunge = 0; e.bash = 0;
+    if (e.kind !== 'crawler') {
+      e.vx = (e.vx || 0) * Math.pow(0.02, dt) + e.kx; e.vy = (e.vy || 0) * Math.pow(0.02, dt) + e.ky; e.kx = e.ky = 0;
+      const nx = e.x + e.vx * dt, ny = e.kind === 'guard' ? e.y : e.y + e.vy * dt;
+      if (!solidAt(world, nx, e.y)) e.x = nx; else e.vx = 0;
+      if (!solidAt(world, e.x, ny)) e.y = ny; else e.vy = 0;
+    }
+    return;
+  }
+  if (NEW[e.kind]) { NEW[e.kind](e, dt, ctx); return; }
   if (e.kind === 'flyer') {
     const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
     let tx = 0, ty = 0;
@@ -136,4 +158,151 @@ function crawlStep(e, world) {
   const px = x + dx, py = y + dy;
   if (!solid(px + nx, py + ny)) { e.tile = [px + nx, py + ny]; e.d = [nx, ny]; e.n = [-dx, -dy]; }
   else e.tile = [px, py];
+}
+
+// ---- the newer shadows: each has its own way to fight, and a tell before it strikes
+const ev = (ctx, type, e, more) => ctx.event && ctx.event({ type, x: e.x, y: e.y, ...more });
+function drift(e, world, dt, tx, ty, k = 3) {
+  e.vx += (tx - e.vx) * Math.min(1, dt * k) + e.kx; e.vy += (ty - e.vy) * Math.min(1, dt * k) + e.ky; e.kx = e.ky = 0;
+  const nx = e.x + e.vx * dt, ny = e.y + e.vy * dt;
+  if (!solidAt(world, nx, e.y)) e.x = nx; else e.vx *= -0.5;
+  if (!solidAt(world, e.x, ny)) e.y = ny; else e.vy *= -0.5;
+}
+
+const NEW = {
+  // walks the floor behind its shield, turning to face the flame (slowly: get behind it), and
+  // bashes forward when the flame is close in front. A ram or a Supernova shatters the shield.
+  guard(e, dt, { player, world }) {
+    const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy);
+    if (!e.guard) { e.regrow += dt; if (e.regrow > 6) { e.guard = true; e.regrow = 0; } }
+    const want = dx > 0 ? 1 : -1;
+    if (want !== e.face && d < 120) { e.turn += dt; if (e.turn > 0.9) { e.face = want; e.turn = 0; } } else e.turn = 0;
+    if (e.bash > 0) {
+      e.bash -= dt;
+      if (e.bash < 0.25) { const nx = e.x + e.face * 150 * dt; if (!solidAt(world, nx, e.y) && solidAt(world, nx, e.y + 6)) e.x = nx; }
+    } else if (e.tell > 0) {
+      e.tell -= dt; if (e.tell <= 0) e.bash = 0.45;
+    } else {
+      e.cd -= dt;
+      if (d < 30 && Math.abs(dy) < 14 && want === e.face && e.cd <= 0 && !player.dead) { e.tell = 0.45; e.cd = 1.8; }
+      else { // patrol: walk toward the flame along the floor, stop at edges
+        const sp = d < 110 && !player.dead ? 16 * Math.sign(dx) : Math.sin(e.t * 0.5) * 10;
+        const nx = e.x + sp * dt;
+        if (!solidAt(world, nx + Math.sign(sp) * 5, e.y) && solidAt(world, nx + Math.sign(sp) * 5, e.y + 6)) e.x = nx;
+      }
+    }
+    e.x += e.kx * dt * 3; e.kx = e.ky = 0;
+    contact(e, player);
+  },
+  // drifts after the flame, then swells (a tell) and bursts. Killed, it bursts as well (game.js)
+  bloat(e, dt, { player, world }) {
+    const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    if (e.swell > 0) {
+      e.swell -= dt; drift(e, world, dt, 0, 0, 4);
+      if (e.swell <= 0) { e.hp = 0; e.alive = false; e.burst = true; }
+      return;
+    }
+    if (d < 26 && !player.dead) { e.swell = 0.85; return; }
+    const sp = d < 110 && !player.dead ? 26 : 0;
+    drift(e, world, dt, dx / d * sp + Math.sin(e.t * 2) * 6, dy / d * sp + Math.cos(e.t * 1.6) * 6, 2);
+  },
+  // clings under the eaves; when the flame passes below it drops in a curve, then flies home
+  swooper(e, dt, ctx) {
+    const { player, world } = ctx;
+    if (!e.perch) { // find the ceiling above the spot it was put
+      let y = e.y; for (let i = 0; i < 14 && !solidAt(world, e.x, y - 6); i++) y -= 8;
+      e.perch = { x: e.x, y: solidAt(world, e.x, y - 6) ? y : e.y }; e.y = e.perch.y; e.hx = e.x; e.hy = e.perch.y;
+    }
+    const dx = player.x - e.x, dy = player.y - e.y;
+    if (e.dive > 0) {
+      e.dive -= dt; e.vy -= 260 * dt; // the arc: down fast, then curving back up
+      const nx = e.x + e.vx * dt, ny = e.y + e.vy * dt;
+      if (!solidAt(world, nx, e.y)) e.x = nx; else e.vx *= -0.5;
+      if (!solidAt(world, e.x, ny)) e.y = ny; else { e.vy = 0; e.dive = Math.min(e.dive, 0.1); }
+      contact(e, player);
+      return;
+    }
+    if (e.tell > 0) { e.tell -= dt; if (e.tell <= 0) { const T = 0.55; e.vx = dx / T * 0.9; e.vy = Math.min(320, dy / T + 0.5 * 260 * T); e.dive = 1.0; ev(ctx, 'swoop', e); } return; }
+    const home = Math.hypot(e.perch.x - e.x, e.perch.y - e.y);
+    if (home > 3) { const k = Math.min(1, 70 * dt / home); e.x += (e.perch.x - e.x) * k; e.y += (e.perch.y - e.y) * k; e.cd = Math.max(e.cd, 0.8); return; }
+    e.cd -= dt;
+    if (e.cd <= 0 && Math.abs(dx) < 46 && dy > 12 && dy < 100 && !player.dead && lineOfSight(world, e.x, e.y + 3, player.x, player.y)) { e.tell = 0.4; e.cd = 1.6; }
+    e.x = e.perch.x + Math.sin(e.t * 2) * 0.6;
+  },
+  // fixed to a wall: when it sees the flame it charges (a line shows the aim, then it locks),
+  // and fires a beam that crosses the room to the next stone
+  sentry(e, dt, ctx) {
+    const { player, world } = ctx;
+    if (!e.mount) {
+      let side = 0;
+      for (let i = 1; i < 10 && !side; i++) { if (solidAt(world, e.x - i * 8, e.y)) side = -1; else if (solidAt(world, e.x + i * 8, e.y)) side = 1; if (side) { let x = e.x; while (!solidAt(world, x + side * 6, e.y)) x += side; e.x = x; } }
+      e.mount = side || 0; e.face = -(side || 1);
+    }
+    e.beam = Math.max(0, (e.beam || 0) - dt);
+    const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy);
+    if (e.charge > 0) {
+      e.charge -= dt;
+      if (e.charge > 0.3) e.aim = Math.atan2(dy, dx); // tracks, then holds still for the last moment
+      if (e.charge <= 0) {
+        e.beam = 0.28; e.blen = rayLen(world, e.x, e.y, e.aim, 260); e.cd = 2.6; ev(ctx, 'zap', e);
+      }
+    } else {
+      e.cd -= dt;
+      if (e.cd <= 0 && d < 150 && !player.dead && lineOfSight(world, e.x, e.y, player.x, player.y)) { e.charge = 1.0; e.aim = Math.atan2(dy, dx); ev(ctx, 'charge', e); }
+    }
+    if (e.beam > 0 && e.beam < 0.26) { // the beam hurts along its whole length
+      const ux = Math.cos(e.aim), uy = Math.sin(e.aim), px = player.x - e.x, py = player.y - e.y, s = px * ux + py * uy;
+      if (s > 0 && s < e.blen && Math.abs(px * uy - py * ux) < 4) player.hurt(1);
+    }
+    contact(e, player);
+  },
+  // a slow cluster of crystal; it breaks into splinters when it dies (game.js)
+  geode(e, dt, ctx) {
+    const { player, world } = ctx, dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    const sp = d < 120 && !player.dead ? 14 : 0;
+    drift(e, world, dt, dx / d * sp + Math.sin(e.t * 0.7) * 8, dy / d * sp + Math.sin(e.t * 1.3) * 5, 2);
+    contact(e, player);
+  },
+  // a splinter: circles the flame, then darts at it
+  shardling(e, dt, ctx) {
+    const { player, world } = ctx, dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    if (e.lunge > 0) { e.lunge -= dt; drift(e, world, dt, e.vx, e.vy, 0); contact(e, player); return; }
+    e.cd -= dt;
+    if (e.cd <= 0 && d < 70) { e.vx = dx / d * 170; e.vy = dy / d * 170; e.lunge = 0.35; e.cd = 1.4 + Math.random() * 0.6; return; }
+    const o = e.t * 3 + e.hx;
+    drift(e, world, dt, dx / d * 40 * (d > 40 ? 1 : -0.5) + Math.cos(o) * 50, dy / d * 40 * (d > 40 ? 1 : -0.5) + Math.sin(o) * 50, 4);
+    contact(e, player);
+  },
+  // shows itself, fades into nothing (it cannot be hit), comes back beside the flame and slashes
+  wraith(e, dt, ctx) {
+    const { player, world } = ctx, dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    e.pt -= dt;
+    if (e.phase === 'show') {
+      e.alpha = Math.min(1, e.alpha + dt * 3);
+      const keep = d > 60 ? 30 : d < 40 ? -30 : 0;
+      drift(e, world, dt, dx / d * keep + Math.sin(e.t * 2) * 10, dy / d * keep + Math.cos(e.t * 1.7) * 8, 2);
+      if (e.pt <= 0 && d < 160 && !player.dead) { e.phase = 'fade'; e.pt = 0.45; ev(ctx, 'blink', e); }
+      contact(e, player);
+    } else if (e.phase === 'fade') {
+      e.alpha = Math.max(0, e.pt / 0.45); e.hidden = e.alpha < 0.4;
+      if (e.pt <= 0) { e.phase = 'gone'; e.pt = 0.6; e.hidden = true; }
+    } else if (e.phase === 'gone') {
+      if (e.pt <= 0) { // come back on a free side of the flame
+        const side = Math.random() < 0.5 ? -1 : 1;
+        for (const sd of [side, -side]) { const x = player.x + sd * 30, y = player.y - 6; if (!solidAt(world, x, y)) { e.x = x; e.y = y; break; } }
+        e.phase = 'rise'; e.pt = 0.5; e.hidden = false; e.vx = e.vy = 0; ev(ctx, 'blink', e);
+      }
+    } else if (e.phase === 'rise') {
+      e.alpha = 1 - e.pt / 0.5; e.aim = Math.atan2(dy, dx);
+      if (e.pt <= 0) { e.phase = 'slash'; e.pt = 0.28; e.vx = Math.cos(e.aim) * 230; e.vy = Math.sin(e.aim) * 230; }
+    } else if (e.phase === 'slash') {
+      drift(e, world, dt, e.vx, e.vy, 0); contact(e, player);
+      if (e.pt <= 0) { e.phase = 'show'; e.pt = 1.6 + Math.random(); e.vx *= 0.2; e.vy *= 0.2; }
+    }
+  },
+};
+
+export function rayLen(world, x, y, a, max) {
+  for (let d = 6; d < max; d += 3) if (solidAt(world, x + Math.cos(a) * d, y + Math.sin(a) * d)) return d;
+  return max;
 }

@@ -83,7 +83,7 @@ export function drawEnemyBase(ctx, e, cam, t) {
   } else if (e.kind === 'moth') {
     const fr = Math.floor(e.t * 14 + e.hx) % 2;
     ctx.drawImage(art('moth' + fr + (f ? 'f' : ''), MOTH[fr], f ? flashKey(MKEY) : MKEY), x - 3, y - 2);
-  }
+  } else if (NEW_BASE[e.kind]) NEW_BASE[e.kind](ctx, e, x, y, t, f);
 }
 
 // pink flames licking a burning shadow (emissive)
@@ -122,7 +122,8 @@ export function drawEnemyEmit(ctx, e, cam, t) {
   } else if (e.kind === 'moth') {
     eye(ctx, x - 1, y - 1, [120, 255, 230], 0.9); eye(ctx, x + 1, y - 1, [120, 255, 230], 0.9);
     if (Math.sin(e.t * 5 + e.hx) > 0.6) eye(ctx, x + Math.round(Math.sin(e.t * 3) * 3), y + 3, [230, 210, 255], 0.5); // wing dust
-  }
+  } else if (NEW_EMIT[e.kind]) NEW_EMIT[e.kind](ctx, e, x, y, t, cam);
+  if (e.stagger > 0 && !e.hidden) { const a = t * 9; eye(ctx, x + Math.round(Math.cos(a) * 5), y - (e.r || 4) - 3 + Math.round(Math.sin(a) * 1.5), [255, 240, 150]); eye(ctx, x - Math.round(Math.cos(a) * 5), y - (e.r || 4) - 3 - Math.round(Math.sin(a) * 1.5), [255, 240, 150]); }
   drawBurn(ctx, e, x, y, t);
 }
 
@@ -182,6 +183,15 @@ export function combatLights(combat, enemies) {
   for (const e of enemies) if (e.alive && e.burn > 0) out.push({ x: e.x, y: e.y, rgb: [0.8, 0.25, 0.5], r: 10, noMap: true });
   for (const e of enemies) if (e.alive && e.kind === 'prism') out.push({ x: e.x, y: e.y, rgb: e.tell > 0 ? [0.3, 0.6, 0.8] : [0.12, 0.25, 0.4], r: e.tell > 0 ? 18 : 10, noMap: true });
   for (const e of enemies) if (e.alive && e.kind === 'spitter' && e.aim) out.push({ x: e.x, y: e.y - 2, rgb: [0.4, 0.25, 0.1], r: 5, noMap: true });
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    if (e.kind === 'bloat') out.push({ x: e.x, y: e.y, rgb: e.swell > 0 ? [0.5, 0.8, 0.2] : [0.2, 0.32, 0.08], r: e.swell > 0 ? 22 : 9, noMap: true });
+    else if (e.kind === 'geode' || e.kind === 'shardling') out.push({ x: e.x, y: e.y, rgb: [0.35, 0.2, 0.6], r: e.kind === 'geode' ? 14 : 6, noMap: true });
+    else if (e.kind === 'sentry' && (e.charge > 0 || e.beam > 0)) {
+      out.push({ x: e.x, y: e.y, rgb: [0.5, 0.2, 0.7], r: 12, noMap: true });
+      if (e.beam > 0) for (let d = 20; d < e.blen; d += 30) out.push({ x: e.x + Math.cos(e.aim) * d, y: e.y + Math.sin(e.aim) * d, rgb: [0.6, 0.3, 0.8], r: 16, noMap: true });
+    } else if (e.kind === 'wraith' && e.alpha > 0.3) out.push({ x: e.x, y: e.y - 2, rgb: [0.25, 0.28, 0.4], r: 12, noMap: true });
+  }
   return out;
 }
 
@@ -532,3 +542,123 @@ function drawShadeEmit(ctx, b, cam, t) {
   }
   drawBurn(ctx, b, x, y, t);
 }
+
+// ---- the newer shadows
+const px = (ctx, x, y, c, w = 1, h = 1) => { ctx.fillStyle = typeof c === 'string' ? c : `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(x, y, w, h); };
+const W = 'rgb(255,250,255)';
+const disc = (ctx, x, y, r, fill, rim) => { for (let j = -r; j <= r; j++) { const w = Math.round(Math.sqrt(r * r - j * j)); px(ctx, x - w, y + j, rim || fill, w * 2 + 1, 1); if (rim && w > 0) px(ctx, x - w + 1, y + j, fill, w * 2 - 1, 1); } };
+
+const NEW_BASE = {
+  // a hunched shadow knight behind a slab of bone-white stone
+  guard(ctx, e, x, y, t, f) {
+    const F = e.face || 1, step = Math.floor(e.t * 5) % 2, push = e.tell > 0 ? -1 : e.bash > 0 ? 2 : 0;
+    const K = f ? W : B.k, D = f ? W : B.d, M = f ? W : B.m, R = f ? W : B.r;
+    px(ctx, x - 4, y - 4, K, 8, 8); px(ctx, x - 3, y - 5, D, 6, 8); px(ctx, x - 2, y - 4, M, 4, 4); px(ctx, x - 2, y - 5, R, 3, 1); // body
+    px(ctx, x - 3 - F, y - 7, D, 4, 3); px(ctx, x - 2 - F, y - 8, M, 2, 2); // helm
+    for (const o of [-3, 1]) px(ctx, x + o + (step ? 1 : 0), y + 3, K, 2, 1); // feet
+    const sx = x + F * (4 + push);
+    if (e.guard) { // the shield: a tall slab with a rim, cracked lines
+      const S1 = f ? W : [186, 176, 200], S2 = f ? W : [120, 110, 150], S3 = f ? W : [60, 50, 84];
+      px(ctx, sx - 1, y - 8, S3, 3, 12); px(ctx, sx - 1, y - 7, S2, 3, 10); px(ctx, sx + (F > 0 ? 1 : -1), y - 7, S1, 1, 10);
+      px(ctx, sx, y - 4, S3, 1, 1); px(ctx, sx, y, S3, 1, 1);
+      if (e.turn > 0 && Math.floor(t * 20) % 2) px(ctx, sx, y - 9, [255, 240, 200]); // about to turn
+    } else { px(ctx, sx, y - 2, [80, 70, 100], 2, 3); px(ctx, sx - F, y + 1, [60, 50, 84], 1, 2); } // a broken stump
+  },
+  // a swollen sac of rot: spots, drooping threads; it grows and shakes before it bursts
+  bloat(ctx, e, x, y, t, f) {
+    const sw = e.swell > 0 ? 1 - e.swell / 0.85 : 0, r = 5 + Math.round(sw * 2.5 + Math.sin(e.t * 3) * 0.5), j = sw > 0 ? Math.round(Math.sin(t * 50) * sw * 1.5) : 0;
+    for (let i = -2; i <= 2; i += 2) for (let k = 0; k < 3; k++) px(ctx, x + i + j + Math.round(Math.sin(e.t * 2 + i + k) * 0.8), y + r + k, f ? W : [50, 70, 40]);
+    disc(ctx, x + j, y, r, f ? W : [84, 110, 60], f ? W : [30, 40, 26]);
+    px(ctx, x - 2 + j, y - r + 2, f ? W : [140, 170, 90], 3, 1);
+    for (const [a, b] of [[-2, 1], [2, -1], [0, 3], [3, 2]]) if (Math.abs(a) < r && Math.abs(b) < r) px(ctx, x + a + j, y + b, f ? W : [56, 78, 40]);
+  },
+  // a bat of shadow: folded under the eaves, wings spread when it dives
+  swooper(ctx, e, x, y, t, f) {
+    const K = f ? W : B.k, D = f ? W : B.d, M = f ? W : B.m;
+    if (e.dive > 0 || Math.hypot(e.x - (e.perch ? e.perch.x : e.x), e.y - (e.perch ? e.perch.y : e.y)) > 3) {
+      const fl = Math.floor(e.t * 16) % 2 ? -1 : 1;
+      px(ctx, x - 2, y - 2, D, 5, 4); px(ctx, x - 1, y - 1, M, 3, 2);
+      for (let i = 1; i <= 5; i++) { const h = Math.round(i * 0.5 * fl); px(ctx, x - 2 - i, y - 1 - h, i === 5 ? K : D, 1, 2); px(ctx, x + 2 + i, y - 1 - h, i === 5 ? K : D, 1, 2); }
+    } else { // hanging, wrapped in its wings
+      px(ctx, x - 1, y - 4, K, 3, 1); px(ctx, x - 2, y - 3, D, 5, 6); px(ctx, x - 1, y - 2, M, 3, 4); px(ctx, x, y + 3, K, 1, 1);
+      if (e.tell > 0) { px(ctx, x - 3, y - 2, D, 1, 4); px(ctx, x + 3, y - 2, D, 1, 4); }
+    }
+  },
+  // a brass lantern-turret bolted to the wall, a dark lens in its face
+  sentry(ctx, e, x, y, t, f) {
+    const C = f ? [W, W, W, W] : [[40, 24, 14], [110, 70, 26], [176, 126, 46], [236, 196, 100]];
+    if (e.mount) px(ctx, x + e.mount * 4, y - 4, C[1], 2, 9); // the bracket
+    px(ctx, x - 4, y - 4, C[0], 9, 9); px(ctx, x - 3, y - 3, C[2], 7, 7); px(ctx, x - 3, y - 3, C[3], 7, 1); px(ctx, x - 3, y + 3, C[1], 7, 1);
+    px(ctx, x - 2, y - 2, [16, 8, 26], 5, 5);
+    const a = e.aim != null ? e.aim : (e.face || 1) > 0 ? 0 : Math.PI;
+    px(ctx, x + Math.round(Math.cos(a) * 5) - 1, y + Math.round(Math.sin(a) * 5) - 1, C[1], 2, 2); // the barrel turns to its aim
+  },
+  // a slow cluster of violet crystal, its points turning
+  geode(ctx, e, x, y, t, f) {
+    const rot = e.t * 0.6;
+    for (let k = 0; k < 5; k++) {
+      const a = rot + k * 1.2566, L = 6 + (k % 2) * 2;
+      for (let i = 0; i < L; i++) {
+        const xx = Math.round(x + Math.cos(a) * i * 0.8), yy = Math.round(y + Math.sin(a) * i * 0.8);
+        px(ctx, xx, yy, f ? W : i > L - 2 ? [220, 200, 255] : i > L / 2 ? [130, 90, 210] : [70, 40, 130], i < 3 ? 2 : 1, i < 3 ? 2 : 1);
+      }
+    }
+    disc(ctx, x, y, 3, f ? W : [90, 50, 160], f ? W : [30, 16, 60]);
+  },
+  shardling(ctx, e, x, y, t, f) {
+    const ph = Math.floor(e.t * 8) % 2;
+    px(ctx, x, y - 2, f ? W : [230, 210, 255]); px(ctx, x - 1, y - 1, f ? W : [150, 110, 230], 3, 2); px(ctx, x, y + 1, f ? W : [90, 60, 170], 1, 2);
+    if (ph) px(ctx, x - 2, y, f ? W : [190, 160, 250]); else px(ctx, x + 2, y, f ? W : [190, 160, 250]);
+  },
+  // a pale hooded thing in rags, more there or less there
+  wraith(ctx, e, x, y, t, f) {
+    if (e.alpha <= 0.02) return;
+    ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, e.alpha)) * 0.85;
+    const C1 = f ? W : [200, 196, 230], C2 = f ? W : [120, 116, 160], C3 = f ? W : [50, 44, 80];
+    px(ctx, x - 2, y - 6, C2, 5, 2); px(ctx, x - 3, y - 4, C2, 7, 5); px(ctx, x - 2, y - 5, C1, 4, 3); px(ctx, x - 1, y - 4, C3, 3, 2); // hood, face
+    for (let i = -3; i <= 3; i++) { const h = 3 + Math.round(Math.sin(e.t * 6 + i) * 1.5) + (i % 2 ? 1 : 0); px(ctx, x + i, y + 1, i % 2 ? C2 : C1, 1, h); } // rags
+    ctx.restore();
+  },
+};
+
+const NEW_EMIT = {
+  guard(ctx, e, x, y, t) {
+    const F = e.face || 1;
+    eye(ctx, x - F, y - 6, e.tell > 0 || e.bash > 0 ? [255, 120, 90] : [90, 240, 230]);
+    if (e.guard) { const sx = x + F * (4 + (e.tell > 0 ? -1 : e.bash > 0 ? 2 : 0)); ctx.fillStyle = `rgba(160,200,255,${e.tell > 0 ? 0.9 : 0.35})`; ctx.fillRect(sx, y - 5, 1, 4); }
+  },
+  bloat(ctx, e, x, y, t) {
+    const sw = e.swell > 0 ? 1 - e.swell / 0.85 : 0, on = sw > 0 ? Math.floor(t * (8 + sw * 20)) % 2 : 1;
+    ctx.fillStyle = sw > 0 && on ? 'rgba(220,255,140,0.95)' : 'rgba(160,230,90,0.6)'; ctx.fillRect(x - 1, y - 1, 3, 3);
+    if (sw > 0.4 && on) { ctx.fillStyle = 'rgba(200,255,120,0.25)'; ctx.fillRect(x - 6, y - 6, 13, 13); }
+  },
+  swooper(ctx, e, x, y, t) {
+    const hot = e.tell > 0 || e.dive > 0;
+    eye(ctx, x - 1, y - (e.dive > 0 ? 1 : 2), hot ? [255, 90, 90] : [200, 60, 120], hot ? 1 : 0.7); eye(ctx, x + 1, y - (e.dive > 0 ? 1 : 2), hot ? [255, 90, 90] : [200, 60, 120], hot ? 1 : 0.7);
+    if (e.tell > 0) eye(ctx, x, y - 7, [255, 220, 120]);
+  },
+  sentry(ctx, e, x, y, t, cam) {
+    const c = e.charge > 0, k = c ? 1 - e.charge : 0;
+    ctx.fillStyle = e.beam > 0 ? 'rgb(255,240,255)' : c ? `rgba(230,120,255,${0.5 + 0.5 * k})` : 'rgba(170,90,230,0.6)'; ctx.fillRect(x - 1, y - 1, 3, 3);
+    if (c) { // the aim: a thin dotted line, steadier as the shot nears
+      const L = 150, ux = Math.cos(e.aim), uy = Math.sin(e.aim), lock = e.charge <= 0.3;
+      for (let d = 6; d < L; d += lock ? 2 : 4) { ctx.fillStyle = `rgba(255,${lock ? 120 : 160},${lock ? 200 : 255},${(lock ? 0.75 : 0.35) * (1 - d / L)})`; ctx.fillRect(Math.round(x + ux * d), Math.round(y + uy * d), 1, 1); }
+    }
+    if (e.beam > 0) {
+      const ux = Math.cos(e.aim), uy = Math.sin(e.aim), w = e.beam > 0.2 ? 3 : 2;
+      for (let d = 4; d < e.blen; d += 1) {
+        const bx = Math.round(x + ux * d), by = Math.round(y + uy * d);
+        ctx.fillStyle = 'rgba(200,100,255,0.55)'; ctx.fillRect(bx - 1, by - 1, w, w);
+        ctx.fillStyle = 'rgb(255,235,255)'; ctx.fillRect(bx, by, 1, 1);
+      }
+    }
+  },
+  geode(ctx, e, x, y, t) { const k = 0.4 + 0.25 * Math.sin(e.t * 3); ctx.fillStyle = `rgba(210,170,255,${k})`; ctx.fillRect(x - 1, y - 1, 3, 3); eye(ctx, x, y, [255, 240, 255]); },
+  shardling(ctx, e, x, y, t) { eye(ctx, x, y - 1, [240, 220, 255], e.lunge > 0 ? 1 : 0.7); },
+  wraith(ctx, e, x, y, t) {
+    if (e.alpha <= 0.1) return;
+    const a = Math.min(1, e.alpha), hot = e.phase === 'rise' || e.phase === 'slash';
+    eye(ctx, x - 1, y - 4, hot ? [255, 120, 160] : [230, 240, 255], a); eye(ctx, x + 1, y - 4, hot ? [255, 120, 160] : [230, 240, 255], a);
+    if (e.phase === 'slash') { const ux = Math.cos(e.aim), uy = Math.sin(e.aim); for (let k = -4; k <= 4; k++) { ctx.fillStyle = 'rgba(255,200,230,0.7)'; ctx.fillRect(Math.round(x + ux * 6 - uy * k), Math.round(y + uy * 6 + ux * k), 1, 1); } }
+  },
+};

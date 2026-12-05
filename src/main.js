@@ -315,6 +315,12 @@ function handleEvents() {
         break;
       case 'heatFull': sound.play('heat'); ps.emit('ember', game.player.x, game.player.y, 14, { c: [255, 230, 160] }); break;
       case 'shield': sound.play('shield'); break;
+      case 'explode': sound.play('explode'); shake = Math.max(shake, 0.3); ps.emit('burst', e.x, e.y, 30, { c: [170, 230, 90] }); ps.emit('darkspark', e.x, e.y, 16); break;
+      case 'split': sound.play('split'); ps.emit('burst', e.x, e.y, 20, { c: [200, 160, 255] }); break;
+      case 'swoop': sound.play('swoop'); break;
+      case 'charge': sound.play('charge'); break;
+      case 'zap': sound.play('zap'); shake = Math.max(shake, 0.12); break;
+      case 'blink': sound.play('blink'); ps.emit('spark', e.x, e.y, 6, { c: [200, 200, 255] }); break;
       case 'shieldBreak': sound.play('shieldBreak'); ps.emit('burst', e.x, e.y, 20, { c: [200, 230, 255] }); shake = Math.max(shake, 0.15); break;
       case 'hurt': sound.play('hurt'); shake = Math.max(shake, 0.25); freeze = Math.max(freeze, 0.08); break;
       case 'buy': break;

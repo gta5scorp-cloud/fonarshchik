@@ -58,3 +58,35 @@ test('the shield of flame takes one blow and grows back', () => {
   p.inv = 0; p.update(9, g.world, null);
   assert.equal(p.shield, 1);
 });
+
+test('every new shadow lives its life next to the flame without breaking', () => {
+  for (const kind of ['guard', 'bloat', 'swooper', 'sentry', 'geode', 'shardling', 'wraith']) {
+    const g = fresh(), p = g.player;
+    const e = makeEnemy(kind, p.x + 30, p.y - 8); g.enemies.push(e);
+    for (let i = 0; i < 600; i++) { g.dialogue = null; p.inv = 0; p.hp = p.maxHp; g.update(1 / 60, { stick: { x: Math.sin(i / 30), y: 0 } }); }
+    assert.ok(Number.isFinite(e.x) && Number.isFinite(e.y), kind + ' position');
+  }
+});
+
+test('a Гнилушка bursts and hurts the shadows around it; a Друза breaks into three', () => {
+  const g = fresh(), p = g.player;
+  const b = makeEnemy('bloat', p.x + 100, p.y), o = makeEnemy('flyer', p.x + 110, p.y); o.hp = 10; o.frozen = true; b.frozen = true;
+  g.enemies.push(b, o); b.hp = 0; b.alive = false;
+  g.update(1 / 60, {});
+  assert.ok(o.hp <= 7, 'caught in the burst');
+  const d = makeEnemy('geode', p.x + 100, p.y - 40); g.enemies.push(d); d.alive = false;
+  g.update(1 / 60, {});
+  assert.equal(g.enemies.filter(e => e.kind === 'shardling').length, 3);
+});
+
+test('a shield-bearer blocks sparks from the front, not from behind', () => {
+  const g = fresh(), p = g.player;
+  const e = makeEnemy('guard', p.x + 30, p.y); e.face = -1; e.frozen = true; g.enemies.push(e);
+  g.combat.shots.push({ x: p.x + 20, y: p.y, vx: 200, vy: 0, t: 0, hostile: false });
+  for (let i = 0; i < 10; i++) g.combat.update(1 / 60, p, [e], g.world);
+  assert.equal(e.hp, e.maxHp, 'blocked');
+  e.face = 1;
+  g.combat.shots.push({ x: p.x + 20, y: p.y, vx: 200, vy: 0, t: 0, hostile: false });
+  for (let i = 0; i < 10; i++) g.combat.update(1 / 60, p, [e], g.world);
+  assert.ok(e.hp < e.maxHp, 'hit from behind');
+});
