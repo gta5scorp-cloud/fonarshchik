@@ -5,6 +5,7 @@
 //   tears  - pale marks hang in the air above the flame; then black tears fall through them;
 //   grasp  - rings of shadow open on the gallery floor; then hands of darkness reach up from them;
 //   summon - (phase 2+) two shadows tear off its cloak;
+//   mirror - (phase 2+) dark copies of the flame follow its own path a moment behind;
 //   eclipse- (last phase) everything dims but the flame and the lens, the beam turns twice.
 import { TILE, isSolid } from './world.js';
 
@@ -14,7 +15,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 export class ShadeBoss {
   constructor(arena) {
     this.arena = arena; this.kind = 'shade';
-    this.maxHp = 150; this.hp = 150; this.r = 11; this.sparks = 0;
+    this.maxHp = 170; this.hp = 170; this.r = 11; this.sparks = 0;
     this.alive = true; this.active = false; this.defeated = false;
     this.cx = (arena.x0 + arena.x1 + 1) / 2 * TS;
     this.t = 0; this.flash = 0; this.shake = 0; this.doors = []; this.dark = 0;
@@ -22,7 +23,7 @@ export class ShadeBoss {
     this.reset();
   }
 
-  get phase() { return this.hp > 100 ? 1 : this.hp > 50 ? 2 : 3; }
+  get phase() { return this.hp > this.maxHp * 2 / 3 ? 1 : this.hp > this.maxHp / 3 ? 2 : 3; }
   // the gallery floor (world px y), set by the game from the room layout
   set floorY(v) { this._floor = v; this.home = { x: this.cx, y: v - 124 }; if (!this.active) { this.x = this.home.x; this.y = this.home.y; } }
   get floorY() { return this._floor; }
@@ -104,8 +105,8 @@ export class ShadeBoss {
         this.timer -= dt;
         if (this.timer <= 0) {
           const plan = this.phase === 1 ? ['beam', 'tears', 'grasp']
-            : this.phase === 2 ? ['beam', 'summon', 'grasp', 'tears', 'beam']
-              : ['eclipse', 'beam', 'grasp', 'tears', 'summon', 'beam'];
+            : this.phase === 2 ? ['beam', 'mirror', 'grasp', 'tears', 'summon', 'beam']
+              : ['eclipse', 'beam', 'mirror', 'grasp', 'tears', 'summon', 'beam'];
           this.next = plan[this.cycle++ % plan.length];
           this.state = 'tell'; this.timer = TELL; this.shake = TELL * 0.5;
           if (this.next === 'beam') this.aim = Math.atan2(player.y - this.y, player.x - this.x);
@@ -133,6 +134,7 @@ export class ShadeBoss {
           if (this.next === 'tears') { for (const m of this.marks) { combat.spawnHostile(m.x, m.y, 0, 75, true); combat.shots[combat.shots.length - 1].tear = true; } this.marks = []; }
           if (this.next === 'summon' && ctx.spawn) for (const o of [-24, 24]) ctx.spawn('flyer', this.x + o, this.y + 10);
           if (this.next === 'eclipse') this.eclipse = 9;
+          if (this.next === 'mirror' && ctx.hazard) for (const d of this.phase === 3 ? [0.7, 1.35, 2] : [0.8, 1.6]) ctx.hazard({ kind: 'echo', delay: d, life: 6.5 });
           this.state = 'wait'; this.timer = this.phase === 3 ? 1.1 : 1.6;
         }
         break;

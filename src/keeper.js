@@ -4,6 +4,8 @@
 //   tick    - the long hand glows, a ghost line shows where it will strike, then it snaps there;
 //   chime   - the hub rings (rings of light), then a ring of brass splinters flies out;
 //   reverse - the numerals flare, then both hands spin backwards, fast, for a while;
+//   stop    - (phase 2+) the clock stops: every shot hangs in the air, a ring of splinters
+//             appears round the flame, then time starts again and all of it flies at the flame;
 //   summon  - (last phase) little cogs drop out of the mechanism.
 import { TILE } from './world.js';
 
@@ -13,7 +15,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 export class KeeperBoss {
   constructor(arena) {
     this.arena = arena; this.kind = 'keeper';
-    this.maxHp = 110; this.hp = 110; this.r = 13; this.sparks = 40;
+    this.maxHp = 125; this.hp = 125; this.r = 13; this.sparks = 40;
     this.alive = true; this.active = false; this.defeated = false;
     const cx = Math.floor((arena.x0 + arena.x1) / 2), cy = Math.floor((arena.y0 + arena.y1) / 2);
     this.x = cx * TS + 4; this.y = -(cy + 1) * TS + 4;
@@ -22,11 +24,11 @@ export class KeeperBoss {
     this.reset();
   }
 
-  get phase() { return this.hp > 75 ? 1 : this.hp > 38 ? 2 : 3; }
+  get phase() { return this.hp > this.maxHp * 2 / 3 ? 1 : this.hp > this.maxHp / 3 ? 2 : 3; }
 
   reset() {
     this.hp = this.maxHp; this.active = false; this._closed = false;
-    this.state = 'wait'; this.timer = 2; this.next = null; this.cycle = 0; this.rev = 0;
+    this.state = 'wait'; this.timer = 2; this.next = null; this.cycle = 0; this.rev = 0; this.stopT = 0;
     this.hands = [{ a: -Math.PI / 2, len: 118, w: 3, sp: 0.5 }, { a: 0.6, len: 74, w: 5, sp: -0.3 }];
     this.aim = null;
   }
@@ -70,7 +72,8 @@ export class KeeperBoss {
     this.t += dt; this.flash = Math.max(0, this.flash - dt); this.shake = Math.max(0, this.shake - dt);
     if (this.hp <= 0) {
       if (!this.defeated) {
-        this.defeated = true; this.alive = false;
+        this.defeated = true; this.alive = false; this.stopT = 0;
+        combat.shots.splice(0, combat.shots.length, ...combat.shots.filter(q => !q.frozen));
         this._setDoors(world, false);
         this._emit('defeat');
         if (this.onDefeat) this.onDefeat();
@@ -87,14 +90,25 @@ export class KeeperBoss {
 
     // the hands turn all the time; backwards and fast while reversing
     this.rev = Math.max(0, this.rev - dt);
-    const mul = this.rev > 0 ? -3.4 : fast;
+    // the stopped clock: everything holds, then lets go at the flame
+    if (this.stopT > 0) {
+      this.stopT -= dt;
+      if (this.stopT <= 0) {
+        for (const s of combat.shots) if (s.frozen) {
+          const dx = player.x - s.x, dy = player.y - s.y, d = Math.hypot(dx, dy) || 1;
+          s.frozen = false; s.vx = dx / d * 118; s.vy = dy / d * 118; s.t = 0;
+        }
+        this._emit('attack', 'unfreeze');
+      }
+    }
+    const mul = this.stopT > 0 ? 0 : this.rev > 0 ? -3.4 : fast;
     for (const h of this.hands) if (!h.strike) h.a = wrap(h.a + h.sp * mul * dt);
 
     switch (this.state) {
       case 'wait':
         this.timer -= dt;
-        if (this.timer <= 0 && this.rev <= 0) {
-          const plan = this.phase === 1 ? ['tick', 'chime'] : this.phase === 2 ? ['tick', 'reverse', 'tick', 'chime'] : ['tick', 'summon', 'chime', 'reverse', 'tick'];
+        if (this.timer <= 0 && this.rev <= 0 && this.stopT <= 0) {
+          const plan = this.phase === 1 ? ['tick', 'chime', 'tick'] : this.phase === 2 ? ['tick', 'stop', 'reverse', 'tick', 'chime'] : ['tick', 'summon', 'chime', 'stop', 'reverse', 'tick'];
           this.next = plan[this.cycle++ % plan.length];
           this.state = 'tell'; this.timer = TELL; this.shake = TELL * 0.6;
           if (this.next === 'tick') this.aim = Math.atan2(player.y - this.y, player.x - this.x);
@@ -115,6 +129,15 @@ export class KeeperBoss {
               combat.spawnHostile(this.x + Math.cos(a) * 14, this.y + Math.sin(a) * 14, Math.cos(a) * 85, Math.sin(a) * 85, false);
               combat.shots[combat.shots.length - 1].cog = true;
             }
+          } else if (this.next === 'stop') {
+            for (const s of combat.shots) if (s.hostile) s.frozen = true;
+            const n = this.phase === 2 ? 10 : 12, R = 54, off = this.cycle * 0.5;
+            for (let k = 0; k < n; k++) {
+              const a = off + k / n * Math.PI * 2;
+              combat.spawnHostile(player.x + Math.cos(a) * R, player.y + Math.sin(a) * R, 0, 0, false);
+              const s = combat.shots[combat.shots.length - 1]; s.cog = true; s.frozen = true;
+            }
+            this.stopT = 1.4;
           } else if (this.next === 'reverse') {
             this.rev = 2.2;
           } else if (this.next === 'summon' && ctx.spawn) {

@@ -10,6 +10,7 @@ import { SerpentBoss } from './serpent.js';
 import { ShadeBoss } from './shade.js';
 import { BOSSES } from './map.js';
 import { makeRng } from './rng.js';
+import { updateHazards } from './hazards.js';
 import { fightUpdate, armBoss, addPoise, NOVA_R, NOVA_DMG, POISE, SLOW_K } from './fight.js';
 import { LINES, SHOP } from './dialogue.js';
 import { RESIDENTS, MEMORIES, ECHOES, memoryOf } from './story.js';
@@ -38,7 +39,7 @@ export class Game {
     this.player.onBreak = (x, y) => { this.broken.add(key(x, y)); this.events.push({ type: 'break', x, y }); };
     this.player.onHurt = () => { this.events.push({ type: 'hurt' }); this.heat = Math.max(0, this.heat - 0.35); };
     this.player.onShield = (up) => this.events.push({ type: up ? 'shield' : 'shieldBreak', x: this.player.x, y: this.player.y });
-    this.heat = 0; this.heatIdle = 0; this.trail = []; this.rammed = new Set(); this.slowT = 0; this.dodgeCd = 0;
+    this.heat = 0; this.heatIdle = 0; this.trail = []; this.rammed = new Set(); this.slowT = 0; this.dodgeCd = 0; this.hazards = []; this.history = [];
     if (d) this._apply(d);
     this._placeAt(this.lastGreat);
     const make = (id, Cls, dead) => {
@@ -114,7 +115,7 @@ export class Game {
   get sparks() { return this.player.sparks; }
   get items() { return this.world.items.filter(i => !this.collected.has(i.id)); }
 
-  ctx() { return { player: this.player, world: this.world, combat: this.combat, rng: this.rng, spawn: (k, x, y) => this.enemies.push({ ...makeEnemy(k, x, y), summoned: true }), event: (e) => this.events.push(e) }; }
+  ctx() { return { player: this.player, world: this.world, combat: this.combat, rng: this.rng, spawn: (k, x, y) => this.enemies.push({ ...makeEnemy(k, x, y), summoned: true }), event: (e) => this.events.push(e), hazard: (h) => this.hazards.push({ t: 0, ...h }) }; }
 
   // what shadows leave when they fall: a Гнилушка bursts (hurting the flame and other shadows),
   // a Друза breaks into three splinters
@@ -222,7 +223,8 @@ export class Game {
   travelSpots() { return this.world.lanterns.filter(l => l.great && l.lit && !l.locked).map(l => ({ id: l.id, name: this.world.roomAt(l.x, l.y).name })); }
   travel(id) {
     if (!this.travelSpots().some(s => s.id === id)) return false;
-    for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); } // a fight left behind starts over
+    for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); b.stun = 0; b.trans = 0; b.lastPhase = 0; } // a fight left behind starts over
+    this.hazards = []; this.combat.shots.length = 0;
     this._placeAt(id); this.lastGreat = id;
     this.player.hp = this.player.maxHp;
     this._spawnEnemies(); this.combat.shots.length = 0;
@@ -367,8 +369,8 @@ export class Game {
     this.bundle = p.sparks > 0 ? { x: p.x, y: p.y, amount: p.sparks } : null;
     p.sparks = 0; p.hp = p.maxHp; p.inv = 1.5; this.stats.deaths++;
     this.events.push({ type: 'death', x: p.x, y: p.y });
-    this.combat.shots.length = 0; this.heat = 0; this.trail = []; this.slowT = 0;
-    for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); b.stun = 0; b.poise = 0; } // the arena resets
+    this.combat.shots.length = 0; this.heat = 0; this.trail = []; this.slowT = 0; this.hazards = [];
+    for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); b.stun = 0; b.poise = 0; b.trans = 0; b.lastPhase = 0; } // the arena resets
     this._placeAt(this.lastGreat);
     this._spawnEnemies();
     this.save();
@@ -395,12 +397,25 @@ export class Game {
     }
     for (const b of this.bosses) {
       if (!b.active && Math.hypot(b.x - p.x, b.y - p.y) > ACTIVE * 1.5) continue;
+      // a new phase: the boss rears up, throws the flame back and cannot be hurt for a moment
+      if (b.active && b.alive && b.phase) {
+        if (b.lastPhase && b.phase > b.lastPhase) {
+          b.trans = 1.3; b.stun = 0; b.poise = 0;
+          this.combat.shots = this.combat.shots.filter(s => !s.hostile);
+          const dx = p.x - b.x, dy = p.y - b.y, d = Math.hypot(dx, dy) || 1;
+          if (d < 90) { p.vx += dx / d * 260; p.vy += dy / d * 260; }
+          this.events.push({ type: 'phase', boss: b.id, x: b.x, y: b.y, phase: b.phase });
+        }
+        b.lastPhase = b.phase;
+      }
+      if (b.trans > 0) { b.trans -= dt; b.t = (b.t || 0) + dt; b.flash = Math.floor(b.trans * 12) % 2 ? 0.05 : 0; continue; }
       if (b.stun > 0 && b.hp > 0) { b.stun -= dt; b.t = (b.t || 0) + dt * 0.15; if (b.active) live.push(b); continue; } // stunned: frozen and open
       b.update(dt, ctx);
       if (b.alive && b.active) live.push(b);
     }
     this.combat.update(dt, p, live, w);
     fightUpdate(this, dt, live);
+    updateHazards(this, dt);
     this._deaths();
     this._burn(dt);
 

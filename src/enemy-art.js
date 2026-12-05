@@ -137,6 +137,9 @@ export function drawShots(ctx, combat, cam, t) {
     } else if (s.hostile && s.crystal) { // a crystal splinter along its flight
       const d = Math.hypot(s.vx, s.vy) || 1, ux = s.vx / d, uy = s.vy / d;
       for (let k = -2; k <= 1; k++) { ctx.fillStyle = k === 1 ? 'rgb(240,255,255)' : k === 0 ? 'rgb(120,220,250)' : 'rgb(50,90,190)'; ctx.fillRect(Math.round(x + ux * k), Math.round(y + uy * k), 1, 1); }
+    } else if (s.hostile && s.webby) { // a glob of web: grey-white with loose strands
+      ctx.fillStyle = 'rgb(200,192,224)'; ctx.fillRect(x - 1, y - 1, 3, 3); ctx.fillStyle = 'rgb(250,248,255)'; ctx.fillRect(x - 1, y - 1, 1, 1);
+      ctx.fillStyle = 'rgba(220,210,250,0.5)'; ctx.fillRect(x - 2 - Math.round(s.vx * 0.02), y - Math.round(s.vy * 0.02), 1, 1);
     } else if (s.hostile && s.tear) { // a black tear with a pale rim, stretched by its fall
       ctx.fillStyle = 'rgba(200,180,255,0.8)'; ctx.fillRect(x - 1, y - 1, 3, 3); ctx.fillRect(x, y - 3, 1, 2);
       ctx.fillStyle = 'rgb(8,2,20)'; ctx.fillRect(x, y, 1, 1);
@@ -209,7 +212,8 @@ export function drawBossBase(ctx, b, cam, t) {
   const sh = b.shake > 0 ? Math.round(Math.sin(t * 60) * 1.5) : 0;
   const x = Math.round(b.x - cam.x) + sh, y = Math.round(b.y - cam.y);
   const ceil = Math.round(-(b.arena.y1 + 1) * 8 - cam.y);
-  line(ctx, x, ceil, x, y - 8, 'rgba(200,190,230,0.55)'); // the thread
+  if (b.thread) line(ctx, Math.round(b.thread.x - cam.x), Math.round(b.thread.y - cam.y), x, y - 8, 'rgba(220,210,250,0.7)'); // swinging
+  else line(ctx, x, ceil, x, y - 8, 'rgba(200,190,230,0.55)'); // the thread
   const f = b.flash > 0;
   const K = f ? '#fff' : 'rgb(12,6,22)', D = f ? '#fff' : 'rgb(36,18,60)', M = f ? '#fff' : 'rgb(70,36,104)', H = f ? '#fff' : 'rgb(120,74,170)';
   // legs: 4 per side, two segments each, scuttling
@@ -258,6 +262,7 @@ export function bossLights(b) {
     for (const h of b.hands) out.push({ x: b.x + Math.cos(h.a) * h.len * 0.9, y: b.y + Math.sin(h.a) * h.len * 0.9, rgb: [0.5, 0.35, 0.15], r: 14, noMap: true, noGlow: true });
     return out;
   }
+  if (b.kind === 'serpent' && b.hidden) return b.crack ? [{ x: b.crack.x + b.crack.side * 12, y: b.crack.y, rgb: [0.4, 0.7, 1], r: 26, noMap: true }] : [];
   if (b.kind === 'serpent') {
     const tell = b.state === 'tell', out = [{ x: b.x, y: b.y, rgb: tell ? [0.6, 0.8, 1] : [0.25, 0.45, 0.8], r: tell ? 34 : 22, noMap: true }];
     for (let k = 2; k < b.segs.length; k += 3) out.push({ x: b.segs[k].x, y: b.segs[k].y, rgb: [0.22, 0.4, 0.8], r: 20, noMap: true, noGlow: true });
@@ -446,6 +451,16 @@ function drawSerpentBase(ctx, b, cam, t) {
   for (const side of [-1, 1]) line(ctx, x - ux * 2 + nx * side * 5, y - uy * 2 + ny * side * 5, x - ux * 14 + nx * side * 10, y - uy * 14 + ny * side * 10, f ? '#fff' : 'rgb(170,240,255)');
 }
 function drawSerpentEmit(ctx, b, cam, t) {
+  if (b.hidden) { // under the crystal: only the crack where it will burst out
+    const c = b.crack; if (!c) return;
+    const k = 1 - Math.max(0, b.timer) / 1.25, x = Math.round(c.x + c.side * 14 - cam.x), y = Math.round(c.y - cam.y), n = 3 + Math.round(k * 6);
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.4 + 0.5, L = 3 + (i * 5) % 9 * k + k * 6;
+      for (let d = 0; d < L; d++) { ctx.fillStyle = d < 2 ? 'rgb(255,255,255)' : `rgba(170,230,255,${0.9 - d / L * 0.6})`; ctx.fillRect(Math.round(x - c.side * Math.abs(Math.cos(a)) * d), Math.round(y + Math.sin(a) * d), 1, 1); }
+    }
+    if (k > 0.6 && Math.floor(t * 20) % 2) { ctx.fillStyle = 'rgba(200,240,255,0.35)'; ctx.fillRect(x - 8, y - 8, 16, 16); }
+    return;
+  }
   drawSerpentBase(ctx, b, cam, t);
   const x = b.x - cam.x, y = b.y - cam.y, a = b.a, ux = Math.cos(a), uy = Math.sin(a), nx = -uy, ny = ux;
   const tell = b.state === 'tell', c = tell ? 'rgb(255,255,255)' : b.phase === 3 ? 'rgb(255,110,170)' : 'rgb(200,140,255)';
@@ -605,6 +620,13 @@ const NEW_BASE = {
     }
     disc(ctx, x, y, 3, f ? W : [90, 50, 160], f ? W : [30, 16, 60]);
   },
+  // a pale egg sac on the floor, pulsing faster as it nears hatching
+  egg(ctx, e, x, y, t, f) {
+    const k = e.landed ? 1 - Math.max(0, e.hatch) / 4.5 : 0, j = k > 0.7 ? Math.round(Math.sin(t * (20 + k * 30))) : 0;
+    disc(ctx, x + j, y, 4, f ? W : [196, 186, 214], f ? W : [90, 80, 110]);
+    px(ctx, x - 2 + j, y - 2, f ? W : [236, 230, 248], 2, 1);
+    for (const [a, b] of [[-1, 1], [1, 0], [0, 2]]) px(ctx, x + a + j, y + b, f ? W : [120, 100, 150]);
+  },
   shardling(ctx, e, x, y, t, f) {
     const ph = Math.floor(e.t * 8) % 2;
     px(ctx, x, y - 2, f ? W : [230, 210, 255]); px(ctx, x - 1, y - 1, f ? W : [150, 110, 230], 3, 2); px(ctx, x, y + 1, f ? W : [90, 60, 170], 1, 2);
@@ -654,6 +676,7 @@ const NEW_EMIT = {
     }
   },
   geode(ctx, e, x, y, t) { const k = 0.4 + 0.25 * Math.sin(e.t * 3); ctx.fillStyle = `rgba(210,170,255,${k})`; ctx.fillRect(x - 1, y - 1, 3, 3); eye(ctx, x, y, [255, 240, 255]); },
+  egg(ctx, e, x, y, t) { if (e.landed && e.hatch < 1.5 && Math.floor(t * 8) % 2) eye(ctx, x, y, [255, 120, 200], 0.9); },
   shardling(ctx, e, x, y, t) { eye(ctx, x, y - 1, [240, 220, 255], e.lunge > 0 ? 1 : 0.7); },
   wraith(ctx, e, x, y, t) {
     if (e.alpha <= 0.1) return;

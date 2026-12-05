@@ -75,6 +75,7 @@ export class Combat {
     // shots
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i];
+      if (s.frozen) continue; // held still by the stopped clock
       s.t += dt;
       if (s.g) s.vy += GRAV * dt;
       const steps = Math.max(1, Math.ceil(Math.hypot(s.vx, s.vy) * dt / 3));
@@ -104,7 +105,7 @@ export class Combat {
           }
         }
       }
-      if (dead) { this.lastDead = s; this.shots.splice(i, 1); }
+      if (dead) { this.lastDead = s; this.shots.splice(i, 1); if (s.hitWall && s.onLand) s.onLand(s); }
     }
     // burning shadows lose a point every 0.6 s while the fire lasts
     for (const e of enemies) {

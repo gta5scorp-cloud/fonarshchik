@@ -18,6 +18,7 @@ const STATS = {
   sentry: { hp: 6, r: 5, sparks: 5 },    // Часовой: a wall turret that charges a beam
   geode: { hp: 8, r: 6, sparks: 6 },     // Друза: breaks into three splinters when it dies
   shardling: { hp: 2, r: 3, sparks: 1 }, //   ...a splinter of it: small, fast, darting
+  egg: { hp: 3, r: 4, sparks: 1 },       // the spider's egg sac: hatches two crawlers unless burnt
   wraith: { hp: 5, r: 5, sparks: 5 },    // Призрак: fades away and strikes from beside the flame
 };
 
@@ -262,6 +263,13 @@ const NEW = {
     const sp = d < 120 && !player.dead ? 14 : 0;
     drift(e, world, dt, dx / d * sp + Math.sin(e.t * 0.7) * 8, dy / d * sp + Math.sin(e.t * 1.3) * 5, 2);
     contact(e, player);
+  },
+  // falls to the floor, swells, and bursts into two crawlers
+  egg(e, dt, ctx) {
+    const { world } = ctx;
+    if (!e.landed) { e.vy = (e.vy || 0) + 300 * dt; const ny = e.y + e.vy * dt; if (solidAt(world, e.x, ny + 4)) { e.landed = true; e.vy = 0; e.hatch = 4.5; } else e.y = ny; return; }
+    e.hatch -= dt;
+    if (e.hatch <= 0 && ctx.spawn) { ctx.spawn('crawler', e.x - 4, e.y); ctx.spawn('crawler', e.x + 4, e.y); e.alive = false; e.noDrop = true; e.done = true; ctx.event && ctx.event({ type: 'hatch', x: e.x, y: e.y }); }
   },
   // a splinter: circles the flame, then darts at it
   shardling(e, dt, ctx) {

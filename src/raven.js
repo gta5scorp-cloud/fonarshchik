@@ -10,7 +10,7 @@ export class RavenBoss {
   constructor(arena) {
     this.arena = arena;
     this.kind = 'raven';
-    this.maxHp = 90; this.hp = 90; this.r = 11; this.sparks = 30;
+    this.maxHp = 100; this.hp = 100; this.r = 11; this.sparks = 30;
     this.alive = true; this.active = false; this.defeated = false;
     this.cx = (arena.x0 + arena.x1 + 1) / 2 * TS;
     this.topY = -(arena.y1 + 1) * TS + 70;      // the height it circles at
@@ -22,7 +22,7 @@ export class RavenBoss {
     this.onDefeat = null; this.onEvent = null;
   }
 
-  get phase() { return this.hp > 60 ? 1 : this.hp > 30 ? 2 : 3; }
+  get phase() { return this.hp > this.maxHp * 2 / 3 ? 1 : this.hp > this.maxHp / 3 ? 2 : 3; }
 
   onHit(dmg) {
     if (!this.active && this.hp > 0) this.active = true;
@@ -101,7 +101,7 @@ export class RavenBoss {
         this.face = this.vx >= 0 ? 1 : -1;
         this.timer -= dt;
         if (this.timer <= 0) {
-          const plan = this.phase === 1 ? ['dive', 'feathers'] : this.phase === 2 ? ['dive', 'gust', 'feathers'] : ['dive', 'summon', 'feathers', 'gust'];
+          const plan = this.phase === 1 ? ['dive', 'feathers', 'dive'] : this.phase === 2 ? ['dive', 'storm', 'gust', 'feathers'] : ['dive', 'summon', 'storm', 'spiral', 'gust', 'dive', 'storm'];
           this.next = plan[this.cycle++ % plan.length];
           this.state = 'tell'; this.timer = TELL; this.shake = TELL;
           this._emit('tell', this.next);
@@ -126,6 +126,19 @@ export class RavenBoss {
               for (let k = 0; k < n; k++) {
                 const o = (k - (n - 1) / 2) * 0.2;
                 combat.spawnHostile(this.x, this.y, Math.cos(a + o) * 125, Math.sin(a + o) * 125, false);
+                combat.shots[combat.shots.length - 1].feather = true;
+              }
+            } else if (this.next === 'storm' && ctx.hazard) { // lightning down ghost columns round the flame
+              const n = this.phase === 2 ? 4 : 6, { x0, x1, y0, y1 } = this.arena, top = -(y1 + 1) * TS, bot = -y0 * TS;
+              const off = (this.cycle % 2 ? 0.5 : 0) * 30;
+              for (let k = 0; k < n; k++) {
+                const x = Math.max(x0 * TS + 8, Math.min((x1 + 1) * TS - 8, player.x + (k - (n - 1) / 2) * 30 + off));
+                ctx.hazard({ kind: 'bolt', x, y0: top, y1: bot, w: 10, tell: 0.95 + Math.abs(k - (n - 1) / 2) * 0.18 });
+              }
+            } else if (this.next === 'spiral') { // a wheel of feathers turning outward
+              for (let k = 0; k < 16; k++) {
+                const a = k / 16 * Math.PI * 2 + this.t;
+                combat.spawnHostile(this.x, this.y, Math.cos(a) * 95 - Math.sin(a) * 40, Math.sin(a) * 95 + Math.cos(a) * 40, false);
                 combat.shots[combat.shots.length - 1].feather = true;
               }
             } else if (this.next === 'gust') {

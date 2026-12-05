@@ -47,16 +47,16 @@ test('doors close when the flame enters the arena and open on defeat', () => {
   assert.equal(defeated, 1);
 });
 
-test('phases change at 40 and 20 hp', () => {
+test('phases change at two thirds and one third of health', () => {
   const { boss } = setup();
-  assert.equal(boss.hp, 60); assert.equal(boss.phase, 1);
-  boss.onHit(19); assert.equal(boss.phase, 1);
+  assert.equal(boss.hp, 70); assert.equal(boss.phase, 1);
+  boss.onHit(23); assert.equal(boss.phase, 1);
   boss.onHit(1); assert.equal(boss.phase, 2);
-  boss.onHit(20); assert.equal(boss.phase, 3);
+  boss.onHit(23); assert.equal(boss.phase, 3);
 });
 
 test('every attack is preceded by a tell of at least 0.6 s, in every phase', () => {
-  for (const hp of [60, 35, 15]) {
+  for (const hp of [70, 35, 15]) {
     const { boss, p, ctx } = setup();
     boss.hp = hp;
     p.x = px(11, 6).x; p.y = px(11, 6).y; p.inv = 999;

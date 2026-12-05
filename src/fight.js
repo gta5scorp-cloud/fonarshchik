@@ -37,7 +37,7 @@ export function addPoise(g, b, n) {
 // a stunned boss takes double damage
 export function armBoss(b) {
   const hit = b.onHit.bind(b);
-  b.onHit = (dmg, s) => hit(b.stun > 0 ? dmg * 2 : dmg, s);
+  b.onHit = (dmg, s) => { if (b.trans > 0) return; hit(b.stun > 0 ? dmg * 2 : dmg, s); };
   b.stun = 0; b.poise = 0; b.poiseT = 0;
 }
 

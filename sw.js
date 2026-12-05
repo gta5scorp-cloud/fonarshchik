@@ -1,5 +1,5 @@
 // Offline cache: everything the game needs. Bump VERSION on every release.
-const VERSION = 'fonar-v14';
+const VERSION = 'fonar-v15';
 const FILES = [
   './',
   './index.html',
@@ -7,7 +7,7 @@ const FILES = [
   './icons/icon-180.png',
   './icons/icon-512.png',
   './src/actors-art.js',
-  './src/settings.js', './src/music.js', './src/fight.js',
+  './src/settings.js', './src/music.js', './src/fight.js', './src/hazards.js',
   './src/zones/lighthouse.js',
   './src/zones/crystal.js',
   './src/ending.js',

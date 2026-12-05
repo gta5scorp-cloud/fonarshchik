@@ -17,6 +17,7 @@ import { sealDoorSprite } from './tiles.js';
 import { TILE } from './world.js';
 import { RESIDENTS, MEMORIES, memoryOf } from './story.js';
 import { drawText } from './font.js';
+import { drawHazards } from './hazards.js';
 import { Prologue, LAND } from './prologue.js';
 import { Ending, HOME } from './ending.js';
 import { loadSettings, saveSettings, changeSetting } from './settings.js';
@@ -260,6 +261,8 @@ function handleEvents() {
       case 'zone': banner = { text: ZONE_NAMES[e.zone], sub: (game.room && game.room.zone === e.zone) ? game.room.name : '', t: 0 }; sound.zone(e.zone); break;
       case 'boss': {
         const raven = e.boss === 'raven', keeper = e.boss === 'keeper';
+        const special = e.what === 'attack' && { snare: 'web', eggs: 'puff', swing: 'swoop', storm: 'charge', spiral: 'web', stop: 'freeze', unfreeze: 'unfreeze', burrow: 'burrow', emerge: 'crack', mirror: 'blink' }[e.name];
+        if (special) { sound.play(special); if (e.name === 'emerge' || e.name === 'burrow') { sound.play('slam'); shake = Math.max(shake, 0.35); } if (e.name === 'stop') flash = Math.max(flash, 0.2); break; }
         if (keeper && e.what === 'tell') { sound.play(e.name === 'chime' ? 'chime' : 'tell'); break; }
         if (keeper && e.what === 'attack' && e.name === 'chime') { sound.play('web'); shake = Math.max(shake, 0.2); break; }
         if (keeper && e.what === 'attack' && e.name === 'reverse') { sound.play('dash'); break; }
@@ -315,6 +318,12 @@ function handleEvents() {
         break;
       case 'heatFull': sound.play('heat'); ps.emit('ember', game.player.x, game.player.y, 14, { c: [255, 230, 160] }); break;
       case 'shield': sound.play('shield'); break;
+      case 'phase': sound.play('phase'); sound.play('roar'); shake = Math.max(shake, 0.7); flash = Math.max(flash, 0.45); freeze = Math.max(freeze, 0.2);
+        pop('ЯРОСТЬ!', e.x, e.y - 30, [255, 110, 150]);
+        for (let a = 0; a < 48; a++) ps.emit('darkspark', e.x, e.y, 1, { override: { vx: Math.cos(a / 48 * 6.283) * 200, vy: Math.sin(a / 48 * 6.283) * 200 } });
+        break;
+      case 'thunder': sound.play('thunder'); shake = Math.max(shake, 0.25); flash = Math.max(flash, 0.12); ps.emit('spark', e.x, e.y - 2, 8, { c: [220, 210, 255] }); break;
+      case 'hatch': sound.play('puff'); ps.emit('burst', e.x, e.y, 12, { c: [220, 210, 240] }); break;
       case 'explode': sound.play('explode'); shake = Math.max(shake, 0.3); ps.emit('burst', e.x, e.y, 30, { c: [170, 230, 90] }); ps.emit('darkspark', e.x, e.y, 16); break;
       case 'split': sound.play('split'); ps.emit('burst', e.x, e.y, 20, { c: [200, 160, 255] }); break;
       case 'swoop': sound.play('swoop'); break;
@@ -410,6 +419,7 @@ function sceneState(playing) {
       if (g.bundle) drawBundle(c, g.bundle, cm, tt);
       drawShots(c, g.combat, cm, tt);
       drawFightFx(c, g, cm, tt, hide);
+      drawHazards(c, g, cm, tt);
       drawPickups(c, g.combat, cm, tt);
       for (const o of sleepers) drawSleeperGlow(c, o.x - cm.x, o.y - cm.y, tt);
       for (const o of pends) drawPendulum(c, o.pd.x - cm.x, o.pd.y - cm.y, o.b.x - cm.x, o.b.y - cm.y, false, tt);
@@ -551,6 +561,9 @@ function frame(now) {
     const gr = uctx.createRadialGradient(view.w / 2, view.h / 2, Math.min(view.w, view.h) * 0.3, view.w / 2, view.h / 2, Math.max(view.w, view.h) * 0.6);
     gr.addColorStop(0, 'rgba(170,16,40,0)'); gr.addColorStop(1, `rgba(170,16,40,${0.4 + 0.3 * k})`);
     uctx.fillStyle = gr; uctx.fillRect(0, 0, view.w, view.h);
+  }
+  if (mode === 'play' && game.keeper && game.keeper.stopT > 0) { // the stopped clock: the world goes sepia and still
+    uctx.fillStyle = `rgba(200,160,90,${0.16 * Math.min(1, game.keeper.stopT * 3)})`; uctx.fillRect(0, 0, view.w, view.h);
   }
   if (mode === 'play' && game.slowT > 0) { // a dodge: the world goes cold and still for a breath
     const k = Math.min(1, game.slowT / 0.15);

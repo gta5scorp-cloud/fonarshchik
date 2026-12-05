@@ -90,3 +90,26 @@ test('a shield-bearer blocks sparks from the front, not from behind', () => {
   for (let i = 0; i < 10; i++) g.combat.update(1 / 60, p, [e], g.world);
   assert.ok(e.hp < e.maxHp, 'hit from behind');
 });
+
+test('every boss uses its new attacks in its later phases, and a new phase is announced', () => {
+  const want = { spider: ['snare', 'eggs', 'swing'], raven: ['storm', 'spiral'], keeper: ['stop'], serpent: ['burrow'], shade: ['mirror'] };
+  for (const [id, attacks] of Object.entries(want)) {
+    const g = fresh(), p = g.player, b = g[id];
+    const seen = new Set(); let phases = 0;
+    p.x = b.x + 20; p.y = b.y + 30; g.combat.fireRate = 0;
+    b.active = true;
+    for (const frac of [0.5, 0.2]) {
+      b.hp = Math.floor(b.maxHp * frac);
+      for (let i = 0; i < 60 * 40; i++) {
+        g.dialogue = null; p.inv = 999; p.hp = p.maxHp;
+        g.update(1 / 60, { stick: { x: Math.sin(i / 50) * 0.6, y: Math.cos(i / 70) * 0.4 } });
+        for (const e of g.events) { if (e.type === 'boss' && e.what === 'attack') seen.add(e.name); if (e.type === 'phase') phases++; }
+        g.events.length = 0;
+        b.stun = 0;
+      }
+    }
+    for (const a of attacks) assert.ok(seen.has(a), `${id} uses ${a}: ${[...seen]}`);
+    assert.ok(phases >= 1, id + ' announces a new phase');
+    assert.ok(b.alive, id + ' still alive');
+  }
+});
