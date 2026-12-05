@@ -109,7 +109,7 @@ function endPrologue() {
 function startEnding() {
   const g = game, ls = g.world.lanterns.filter(l => !l.great);
   ending = new Ending({ time: g.stats.time, deaths: g.stats.deaths, lit: ls.filter(l => l.lit).length, lanterns: ls.length, woke: g.woke.size, residents: RESIDENTS.length, shards: g.shards });
-  mode = 'ending'; sound.bossMusic(false); sound.play('great'); flash = 1;
+  mode = 'ending'; sound.ending(true); sound.play('great'); flash = 1;
 }
 function endEnding() {
   ending = null; startPlay(); game.save();
@@ -245,7 +245,7 @@ function handleEvents() {
       }
       case 'rest': toast = { text: 'ПЛАМЯ ВОССТАНОВЛЕНО', t: 0 }; ps.emit('ember', game.player.x, game.player.y, 16, { c: [255, 210, 120] }); break;
       case 'death':
-        sound.over(); deathFade = 1; flash = 0;
+        sound.over(); sound.bossMusic(false); deathFade = 1; flash = 0;
         ps.emit('darkspark', e.x, e.y, 30);
         if (!game.seen.has('death') && game.bundle) { game.seen.add('death'); game.say('death'); }
         centerCam(true);
@@ -263,7 +263,7 @@ function handleEvents() {
         if (e.boss === 'serpent' && e.what === 'attack') { sound.play(e.name === 'lunge' ? 'dash' : 'web'); if (e.name !== 'lunge') shake = Math.max(shake, 0.2); break; }
         if (e.boss === 'shade' && e.what === 'attack') { if (e.name === 'beam' || e.name === 'eclipse') { sound.wind(); shake = Math.max(shake, 0.3); } else sound.play('web'); break; }
         if (e.boss === 'shade' && e.what === 'tell') { sound.play('echo'); break; }
-        if (e.what === 'roar') { sound.play(raven ? 'caw' : keeper ? 'chime' : 'roar'); if (keeper) sound.play('roar'); sound.bossMusic(true); shake = 0.6; banner = { text: BOSSES[e.boss].title, sub: BOSSES[e.boss].sub, t: 0 }; }
+        if (e.what === 'roar') { sound.play(raven ? 'caw' : keeper ? 'chime' : 'roar'); if (keeper) sound.play('roar'); sound.bossMusic(true, e.boss); shake = 0.6; banner = { text: BOSSES[e.boss].title, sub: BOSSES[e.boss].sub, t: 0 }; }
         else if (e.what === 'slam') { sound.play('slam'); shake = 0.35; }
         else if (e.what === 'tell') sound.play(raven ? 'caw' : 'tell');
         else if (e.what === 'attack' && (e.name === 'web' || e.name === 'feathers')) sound.play('web');
@@ -462,6 +462,7 @@ function frame(now) {
     if (p1.hp === 1 && p1.maxHp > 1 && !p1.dead) { beat -= dt; if (beat <= 0) { beat = 1.15; sound.play('heart'); } } else beat = 0;
     if (game.player.dashing) renderer.ps.emit('trail', game.player.x, game.player.y, 3, { c: game.player.abilities.has('pink') ? [255, 170, 215] : [255, 230, 160] });
     windFx(dt);
+    { const b = game.bosses.find(x => x.active && x.alive); if (b) sound.bossPhase(b.phase || 1); }
     handleEvents();
     // a memory of the Lighthouse waits until the talking is done
     if (mode === 'play' && game.pendingMemory && !game.dialogue) {
