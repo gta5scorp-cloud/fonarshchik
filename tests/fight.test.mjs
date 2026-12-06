@@ -91,19 +91,19 @@ test('a shield-bearer blocks sparks from the front, not from behind', () => {
   assert.ok(e.hp < e.maxHp, 'hit from behind');
 });
 
-test('every boss uses its new attacks in its later phases, and a new phase is announced', () => {
-  const want = { spider: ['snare', 'eggs', 'swing'], raven: ['storm', 'spiral'], keeper: ['stop'], serpent: ['burrow'], shade: ['mirror'] };
+test('every boss uses its new attacks in its later phases and its rage, and a new phase is announced', () => {
+  const want = { spider: ['snare', 'eggs', 'swing', 'rain', 'skitter', 'cage'], raven: ['storm', 'spiral', 'rings', 'triple', 'tempest'], keeper: ['stop', 'pendulum', 'gears', 'midnight'], serpent: ['burrow', 'breath', 'pillars'], shade: ['mirror', 'rings', 'pyre', 'despair'] };
   for (const [id, attacks] of Object.entries(want)) {
     const g = fresh(), p = g.player, b = g[id];
     const seen = new Set(); let phases = 0;
     p.x = b.x + 20; p.y = b.y + 30; g.combat.fireRate = 0;
     b.active = true;
-    for (const frac of [0.5, 0.2]) {
+    for (const frac of [0.5, 0.26, 0.1]) {
       b.hp = Math.floor(b.maxHp * frac);
       for (let i = 0; i < 60 * 40; i++) {
         g.dialogue = null; p.inv = 999; p.hp = p.maxHp;
         g.update(1 / 60, { stick: { x: Math.sin(i / 50) * 0.6, y: Math.cos(i / 70) * 0.4 } });
-        for (const e of g.events) { if (e.type === 'boss' && e.what === 'attack') seen.add(e.name); if (e.type === 'phase') phases++; }
+        for (const e of g.events) { if (e.type === 'boss' && e.what === 'attack') seen.add(e.name); if (e.type === 'phase' || e.type === 'rage') phases++; }
         g.events.length = 0;
         b.stun = 0;
       }

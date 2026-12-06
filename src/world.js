@@ -233,8 +233,8 @@ export class World {
       let placed = 0, guard = 0;
       while (placed < n && guard++ < 400) {
         const x = r.x0 + 2 + Math.floor(rng() * (r.x1 - r.x0 - 4)), y = r.y0 + 2 + Math.floor(rng() * (r.y1 - r.y0 - 4));
-        const grounded = kind === 'crawler' || kind === 'spitter' || kind === 'guard';
-        if (grounded ? !(isSolid(this.get(x, y - 1)) && this.open(x, y + 1, 1)) : !this.open(x, y, ['moth', 'cog', 'prism', 'bloat', 'geode', 'wraith', 'swooper', 'sentry'].includes(kind) ? 2 : 1)) continue;
+        const grounded = ['crawler', 'spitter', 'guard', 'brute', 'mortar'].includes(kind);
+        if (grounded ? !(isSolid(this.get(x, y - 1)) && this.open(x, y + 1, 1)) : !this.open(x, y, ['moth', 'cog', 'prism', 'bloat', 'geode', 'wraith', 'swooper', 'sentry', 'warden', 'mine'].includes(kind) ? 2 : 1)) continue;
         if (!grounded && this.windAt(x, y)) continue;
         if (r.water && y <= r.waterLine + 1) continue;
         if (Math.hypot(x - r.anchor.x, y - r.anchor.y) < 6 && c.great) continue;

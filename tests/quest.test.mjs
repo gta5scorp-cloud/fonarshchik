@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../src/game.js';
 import { parseSave } from '../src/save.js';
 import { TILE } from '../src/world.js';
-import { gateOpen, gateList, portalCenter, portalOf, TRIALS, altarCenter, trialGate, QUESTS, questLog, hintTarget, HINT_AFTER, hintShown } from '../src/quest.js';
+import { inRoom, gateOpen, gateList, portalCenter, portalOf, TRIALS, altarCenter, trialGate, QUESTS, questLog, hintTarget, HINT_AFTER, hintShown } from '../src/quest.js';
 import { goal, ECHOES } from '../src/story.js';
 import { shopOf, SHOP } from '../src/dialogue.js';
 import { ROOMS } from '../src/map.js';
@@ -153,4 +153,25 @@ test('an older save: districts whose guardian fell have their runes down; a woke
   assert.ok(g2.seen.has('trial-catacombs')); assert.ok(!g2.seen.has('trial-roofs'));
   assert.ok(trialGate(g2, 'catacombs').tiles.every(([x, y]) => g2.world.get(x, y) === TILE.AIR));
   assert.ok(g2.seen.has('letter'));
+});
+
+test('a waves trial seals its hall: shadows rise only inside, the old ones melt, the runes lift at the end', () => {
+  for (const id of ['catacombs', 'clock', 'lighthouse']) {
+    const g = new Game(1, mem()), a = g.world.trials.find(t => t.id === id), room = g.world.byId[a.room];
+    stand(g, altarCenter(a)); go(g, 2); assert.ok(g.beginTrial());
+    assert.ok(g.trial.doors.length > 0 || id === 'lighthouse', id + ' has rune doors'); // the stair has no way out but its gate
+    assert.ok(g.trial.doors.every(([x, y]) => g.world.get(x, y) === TILE.VOID));
+    assert.ok(!g.enemies.some(e => e.alive && !e.trial && !e.prop && inRoom(room, e)), id + ': no other shadows in the hall');
+    for (let w = 0; w < TRIALS[id].waves.length; w++) {
+      go(g, 100);
+      assert.ok(g.trial.foes.length > 0 && g.trial.foes.every(e => inRoom(room, e)), id + ' wave ' + w + ' inside the hall');
+      for (const e of g.trial.foes) e.hp = 0, e.alive = false;
+      g.player.hp = g.player.maxHp; stand(g, altarCenter(a)); go(g, 2);
+    }
+    assert.equal(g.trial, null); assert.ok(g.seen.has('trial-' + id));
+  }
+  const g = new Game(1, mem()), a = g.world.trials.find(t => t.id === 'catacombs');
+  stand(g, altarCenter(a)); go(g, 2); g.beginTrial(); const doors = g.trial.doors.slice();
+  g.player.inv = 0; g.player.hurt(99); go(g, 1);
+  assert.equal(g.trial, null); assert.ok(doors.every(([x, y, t]) => g.world.get(x, y) === t), 'a lost trial opens the hall again');
 });

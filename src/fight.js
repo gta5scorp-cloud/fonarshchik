@@ -8,6 +8,7 @@
 //             then they are stunned for a while and take double damage;
 //   blaze   - (ability) the dash leaves a trail of fire that sets shadows alight;
 //   shield  - (ability, in player.js) a ring of light takes one blow, and grows back.
+import { onRam } from './moves.js';
 export const HEAT_HIT = 0.045, HEAT_KILL = 0.1, HEAT_DODGE = 0.2;
 export const RAM_DMG = 2, NOVA_R = 100, NOVA_DMG = 8, STUN_T = 2.6, POISE = 14;
 export const SLOW_T = 0.5, SLOW_K = 0.35;
@@ -67,6 +68,7 @@ export function fightUpdate(g, dt, live) {
     if (h.kill) { g.stats.kills = (g.stats.kills || 0) + 1; if (h.e.elite) { g.stats.elites = (g.stats.elites || 0) + 1; g.events.push({ type: 'elite', x: h.e.x, y: h.e.y }); } }
     addHeat(g, h.kill ? HEAT_KILL : HEAT_HIT * (boss ? 0.7 : 1));
     if (boss && h.s && h.s.reflect) addPoise(g, h.e, 3);
+    if (boss && h.s && h.s.lance) addPoise(g, h.e, 2.5);
   }
   c.frame.length = 0;
   g.heatIdle = (g.heatIdle || 0) + dt;
@@ -92,16 +94,21 @@ export function fightUpdate(g, dt, live) {
       if (Math.hypot(e.x - p.x, e.y - p.y) > (e.r || 4) + 5) continue;
       g.rammed.add(e);
       const boss = g.bosses.includes(e);
+      let exec = false;
       if (boss) { e.onHit(dmg); addPoise(g, e, 4); }
       else {
         if (e.prop) { e.hp = 0; c._killCheck(e); continue; } // an urn just breaks
+        exec = e.stagger > 0 || e.daze > 0; // a dazed shadow takes the ram twice as hard: an execution
         if (e.guard) { e.guard = false; e.stagger = 1.4; } // a shield-bearer's shield shatters
-        else e.hp -= dmg;
+        else if (e.ward > 0) { e.ward = 0; g.events.push({ type: 'wardHit', x: e.x, y: e.y }); } // a ram tears a ward away
+        else e.hp -= exec ? dmg * 2 : dmg;
+        if (e.latched) { e.latched = false; e.hp -= 1; } // a leech is torn off
         e.flash = 0.15; e.kx = p.dx * 140; e.ky = p.dy * 140; e.stagger = Math.max(e.stagger || 0, 0.5);
         c._killCheck(e);
       }
       addHeat(g, HEAT_HIT * 2); addCombo(g);
-      g.events.push({ type: 'ram', x: e.x, y: e.y, boss });
+      g.events.push({ type: exec ? 'execute' : 'ram', x: e.x, y: e.y, boss });
+      onRam(g, e, boss);
       if (!g.seen.has('ramHint') && !boss) { g.seen.add('ramHint'); g.say('ramHint'); }
     }
     if (p.abilities.has('blaze')) {

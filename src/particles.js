@@ -24,7 +24,7 @@ export class Particles {
         case 'smoke': p.vx = (R() - 0.3) * 3; p.vy = -6 - R() * 4; p.life = 2.5 + R() * 1.5; p.size = 2; p.c = [120, 100, 150]; break;
         case 'darkspark': p.vx = (R() - 0.5) * 10; p.vy = -10 - R() * 20; p.life = 0.8 + R() * 1; p.c = R() < 0.5 ? [200, 80, 255] : [255, 80, 180]; break;
         case 'wind': p.vx = 120 + R() * 60; p.vy = (R() - 0.5) * 6; p.life = 0.5 + R() * 0.4; p.c = [210, 220, 255]; break;
-        case 'ring': p.life = 0.35; p.size = 10; break; // an expanding ring of light (size = final radius)
+        case 'ring': p.life = o.life || 0.35; p.size = o.r || 10; break; // an expanding ring of light (size = final radius)
         case 'drip': p.vy = 0; p.life = 2; p.c = [120, 170, 230]; p.hang = 0.4 + R() * 0.8; break;
         case 'glint': p.life = 0.5 + R() * 0.5; p.c = R() < 0.5 ? [180, 240, 255] : [230, 200, 255]; break;
         case 'gild': p.vx = (R() - 0.5) * 4; p.vy = -2 - R() * 3; p.life = 3 + R() * 3; p.c = [255, 210, 120]; break;

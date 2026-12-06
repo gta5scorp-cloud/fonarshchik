@@ -355,7 +355,7 @@ test("the keeper's shade: beam, tears and hands; its defeat lights the Lighthous
   const seen = new Set();
   for (let i = 0; i < 60 * 25; i++) { p.inv = 9; s.update(1 / 60, g.ctx()); if (s.state === 'tell') seen.add(s.next); if (s.state === 'beam') assert.ok(s.beam); }
   for (const a of ['beam', 'tears', 'grasp']) assert.ok(seen.has(a), a);
-  s.hp = 40; for (let i = 0; i < 60 * 30; i++) { p.inv = 9; s.update(1 / 60, g.ctx()); if (s.state === 'tell') seen.add(s.next); }
+  s.hp = 60; for (let i = 0; i < 60 * 30; i++) { p.inv = 9; s.update(1 / 60, g.ctx()); if (s.state === 'tell') seen.add(s.next); }
   assert.ok(seen.has('eclipse'));
   g.events.length = 0; s.onHit(999); s.update(1 / 60, g.ctx());
   assert.equal(g.shade, null);

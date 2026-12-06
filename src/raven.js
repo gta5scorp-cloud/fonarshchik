@@ -1,7 +1,9 @@
 // Ворон-Тень: a huge shadow raven over the bell-tower roof. It circles above the arena, then
 // (each attack after a visible tell: it hangs in the air, flares its eyes, wings raised)
 // dives through the flame, throws a fan of feathers, beats a gust of wind that shoves the flame,
-// and in its last phase calls moth swarms and moves faster.
+// and in its last phase calls moth swarms and moves faster. Later it also beats out rings of
+// feathers (each with a gap), dives three times running, and in its rage (below a fifth of its
+// life) calls a tempest: lightning that hunts the flame while it wheels overhead.
 import { TILE } from './world.js';
 
 const TS = 8, TELL = 0.75;
@@ -10,7 +12,7 @@ export class RavenBoss {
   constructor(arena) {
     this.arena = arena;
     this.kind = 'raven';
-    this.maxHp = 100; this.hp = 100; this.r = 11; this.sparks = 30;
+    this.maxHp = 120; this.hp = 120; this.r = 11; this.sparks = 30;
     this.alive = true; this.active = false; this.defeated = false;
     this.cx = (arena.x0 + arena.x1 + 1) / 2 * TS;
     this.topY = -(arena.y1 + 1) * TS + 70;      // the height it circles at
@@ -22,7 +24,7 @@ export class RavenBoss {
     this.onDefeat = null; this.onEvent = null;
   }
 
-  get phase() { return this.hp > this.maxHp * 2 / 3 ? 1 : this.hp > this.maxHp / 3 ? 2 : 3; }
+  get phase() { return this.hp > this.maxHp * 2 / 3 ? 1 : this.hp > this.maxHp / 3 ? 2 : this.hp > this.maxHp * 0.2 ? 3 : 4; }
 
   onHit(dmg) {
     if (!this.active && this.hp > 0) this.active = true;
@@ -31,7 +33,7 @@ export class RavenBoss {
 
   reset() {
     this.hp = this.maxHp; this.active = false; this._closed = false; this.state = 'wait'; this.timer = 1.6;
-    this.x = this.cx; this.y = this.topY; this.vx = this.vy = 0; this.gust = 0;
+    this.x = this.cx; this.y = this.topY; this.vx = this.vy = 0; this.gust = 0; this.tempest = 0; this.diveN = 0;
   }
 
   _emit(type, name) { if (this.onEvent) this.onEvent(type, name); }
@@ -67,7 +69,7 @@ export class RavenBoss {
     this.t += dt; this.flash = Math.max(0, this.flash - dt); this.shake = Math.max(0, this.shake - dt);
     if (this.hp <= 0) {
       if (!this.defeated) {
-        this.defeated = true; this.alive = false; this.gust = 0;
+        this.defeated = true; this.alive = false; this.gust = 0; this.tempest = 0;
         this._setDoors(world, false);
         this._emit('defeat');
         if (this.onDefeat) this.onDefeat();
@@ -85,7 +87,11 @@ export class RavenBoss {
       if (this._inside(player, 2 * TS)) this.active = true; else return;
     }
     if (!this._closed) { this._closed = true; this._setDoors(world, true, player); this._emit('roar'); }
-    const fast = this.phase === 3 ? 1.4 : 1;
+    const fast = this.phase >= 4 ? 1.6 : this.phase >= 3 ? 1.4 : 1, rage = this.phase >= 4 ? 0.7 : 1;
+    if (this.tempest > 0) { // the rage: lightning hunting the flame
+      this.tempest -= dt; this.boltT = (this.boltT || 0) - dt;
+      if (this.boltT <= 0 && ctx.hazard) { this.boltT = 0.42; const { x0, x1, y0, y1 } = this.arena; ctx.hazard({ kind: 'bolt', x: Math.max(x0 * TS + 8, Math.min((x1 + 1) * TS - 8, player.x + player.vx * 0.35)), y0: -(y1 + 1) * TS, y1: -y0 * TS, w: 10, tell: 0.75 }); }
+    }
     // the gust: a steady shove on the flame while it lasts (a dash still cuts through)
     if (this.gust > 0) {
       this.gust -= dt;
@@ -101,9 +107,9 @@ export class RavenBoss {
         this.face = this.vx >= 0 ? 1 : -1;
         this.timer -= dt;
         if (this.timer <= 0) {
-          const plan = this.phase === 1 ? ['dive', 'feathers', 'dive'] : this.phase === 2 ? ['dive', 'storm', 'gust', 'feathers'] : ['dive', 'summon', 'storm', 'spiral', 'gust', 'dive', 'storm'];
+          const plan = this.phase === 1 ? ['dive', 'feathers', 'dive', 'rings'] : this.phase === 2 ? ['dive', 'storm', 'rings', 'gust', 'feathers', 'triple'] : this.phase === 3 ? ['triple', 'summon', 'storm', 'spiral', 'rings', 'gust', 'dive', 'storm'] : ['tempest', 'triple', 'rings', 'spiral', 'gust', 'triple', 'storm'];
           this.next = plan[this.cycle++ % plan.length];
-          this.state = 'tell'; this.timer = TELL; this.shake = TELL;
+          this.state = 'tell'; this.timer = Math.max(0.62, TELL * rage); this.shake = Math.max(0.62, TELL * rage);
           this._emit('tell', this.next);
         }
         break;
@@ -115,6 +121,7 @@ export class RavenBoss {
         this.timer -= dt;
         if (this.timer <= 0) {
           this._emit('attack', this.next);
+          if (this.next === 'triple') { this.next = 'dive'; this.diveN = this.phase >= 4 ? 3 : 2; }
           if (this.next === 'dive') {
             const dx = player.x - this.x, dy = player.y - this.y, d = Math.hypot(dx, dy) || 1;
             const sp = 300 * fast;
@@ -143,10 +150,15 @@ export class RavenBoss {
               }
             } else if (this.next === 'gust') {
               this.gustDir = player.x >= this.x ? 1 : -1; this.gust = 1.6;
+            } else if (this.next === 'rings' && ctx.hazard) { // rings of feathers beaten out of its wings
+              const g0 = Math.atan2(player.y - this.y, player.x - this.x) + (Math.random() < 0.5 ? 1.2 : -1.2), n = this.phase >= 3 ? 3 : 2;
+              for (let k = 0; k < n; k++) ctx.hazard({ kind: 'ring', x: this.x, y: this.y, r0: 10, sp: 95, gap: g0 + k * 1.9, gw: 0.75, life: 3, t: -k * 0.45, col: [255, 110, 220] });
+            } else if (this.next === 'tempest') {
+              this.tempest = 4.5; this.boltT = 0.4;
             } else if (this.next === 'summon' && ctx.spawn) {
               for (let k = 0; k < 4; k++) ctx.spawn('moth', this.x + (k - 1.5) * 9, this.y + 10 + (k % 2) * 6);
             }
-            this.state = 'wait'; this.timer = this.phase === 3 ? 1.0 : 1.5;
+            this.state = 'wait'; this.timer = (this.phase >= 3 ? 1.0 : 1.5) * rage;
           }
         }
         break;
@@ -155,13 +167,18 @@ export class RavenBoss {
         this.x += this.vx * dt; this.y += this.vy * dt; this.diveLeft -= step;
         const { x0, x1, y0, y1 } = this.arena;
         const out = this.x < x0 * TS + 18 || this.x > (x1 + 1) * TS - 18 || this.y > -y0 * TS - 18 || this.y < -(y1 + 1) * TS + 18;
-        if (this.diveLeft <= 0 || out) { this.state = 'climb'; this.timer = 0.5; if (out) { this.shake = 0.2; this._emit('slam'); } }
+        if (this.diveLeft <= 0 || out) {
+          if (out) { this.shake = 0.2; this._emit('slam'); }
+          if (this.diveN > 1) { // another dive straight away, after a short tell
+            this.diveN--; this.state = 'tell'; this.next = 'dive'; this.timer = 0.62; this.vx *= 0.2; this.vy *= 0.2; this._emit('tell', 'dive');
+          } else { this.diveN = 0; this.state = 'climb'; this.timer = 0.5; }
+        }
         break;
       }
       case 'climb':
         this.vx *= Math.pow(0.1, dt); this.vy += (-160 - this.vy) * Math.min(1, dt * 3);
         this.x += this.vx * dt; this.y += this.vy * dt;
-        if (this.y <= this.hoverY + 10) { this.state = 'wait'; this.timer = this.phase === 3 ? 0.9 : 1.3; }
+        if (this.y <= this.hoverY + 10) { this.state = 'wait'; this.timer = (this.phase >= 3 ? 0.9 : 1.3) * rage; }
         break;
     }
     this._clamp();

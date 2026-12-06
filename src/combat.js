@@ -4,7 +4,8 @@ import { tileOf } from './player.js';
 
 const SHOT_SPEED = 220, SHOT_LIFE = 1.2, GRAV = 160, GRAB = 6;
 export const CRIT = 0.1; // chance a spark strikes true for double damage
-export const DROP = 0.5; // share of a shadow's worth that falls as sparks
+export const DROP = 0.5;
+export const LANCE_DMG = 3, LANCE_PIERCE = 3; // share of a shadow's worth that falls as sparks
 
 export function lineOfSight(world, ax, ay, bx, by) {
   const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / 3);
@@ -22,7 +23,7 @@ export class Combat {
     this.pink = false; // the pink flame: sparks set shadows alight (damage over time)
     this.onHit = null; this.onKill = null; this.onFire = null; this.onPickup = null; this.onBurn = null; this.onBlock = null;
     this.frame = []; this.reflected = 0; this.hot = false; this.split = false; // read by fight.js each frame
-    this.magnet = 24; this.mult = 1; this.critChance = CRIT; // drop pull radius, spark multiplier (combo), crit chance
+    this.magnet = 24; this.mult = 1; this.critChance = CRIT; this.charged = false; this.lanced = false; // drop pull radius, spark multiplier (combo), crit chance
   }
 
   spawnHostile(x, y, vx, vy, gravity = true) { this.shots.push({ x, y, vx, vy, t: 0, hostile: true, g: gravity }); }
@@ -73,7 +74,9 @@ export class Combat {
       best = best || prop; // urns only when no shadow is near
       if (best) {
         const dx = best.x - player.x, dy = best.y - player.y, d = Math.hypot(dx, dy) || 1;
-        this.shots.push({ x: player.x, y: player.y, vx: dx / d * SHOT_SPEED, vy: dy / d * SHOT_SPEED, t: 0, hostile: false, pink: this.pink, hot: this.hot });
+        const lance = this.charged && !best.prop; // the star charge looses a lance: faster, piercing
+        this.shots.push({ x: player.x, y: player.y, vx: dx / d * SHOT_SPEED * (lance ? 1.5 : 1), vy: dy / d * SHOT_SPEED * (lance ? 1.5 : 1), t: 0, hostile: false, pink: this.pink, hot: this.hot, lance, pierce: lance ? LANCE_PIERCE : 0, hits: lance ? new Set() : null });
+        if (lance) { this.charged = false; this.lanced = true; }
         this.cd = 1 / this.fireRate;
         if (this.onFire) this.onFire();
       } else this.cd = 0;
@@ -96,17 +99,23 @@ export class Combat {
           if (near < 5) { player.hurt(1); dead = true; }
         } else {
           for (const e of enemies) {
-            if (!e.alive || e.hidden) continue;
-            if (Math.hypot(e.x - s.x, e.y - s.y) < (e.r || 4) + 1) {
-              if (e.guard && s.vx * (e.face || 1) < 0 && !s.reflect) { dead = true; if (this.onBlock) this.onBlock(e, s); break; } // the shield takes it
+            if (!e.alive || e.hidden || (s.hits && s.hits.has(e))) continue;
+            if (Math.hypot(e.x - s.x, e.y - s.y) < (e.r || 4) + (s.lance ? 3 : 1)) {
+              if (e.guard && s.vx * (e.face || 1) < 0 && !s.reflect) {
+                if (s.lance) { e.guard = false; e.stagger = 1.2; } // a star lance shatters the shield
+                else { dead = true; if (this.onBlock) this.onBlock(e, s); break; } // the shield takes it
+              }
               const crit = !s.reflect && !e.prop && this.rng() < this.critChance;
-              const dmg = (s.reflect ? 3 : (s.child ? 1 : this.damage) * (s.hot ? 2 : 1)) * (crit ? 2 : 1);
-              if (e.onHit) e.onHit(dmg, s); else { e.hp -= dmg; e.flash = 0.1; e.kx = s.vx / SHOT_SPEED * 40; e.ky = s.vy / SHOT_SPEED * 40; }
+              const dmg = (s.reflect ? 3 : s.lance ? LANCE_DMG * (s.hot ? 2 : 1) : (s.child ? 1 : this.damage) * (s.hot ? 2 : 1)) * (crit ? 2 : 1);
+              if (e.onHit) e.onHit(dmg, s);
+              else if (e.ward > 0) { e.ward--; e.flash = 0.1; this.frame.push({ e, s, dmg: 0, crit: false, ward: true }); dead = !s.lance; if (s.lance) { s.hits.add(e); if (--s.pierce <= 0) dead = true; } break; } // a ward drinks the blow
+              else { e.hp -= e.daze > 0 ? dmg * 2 : dmg; e.flash = 0.1; e.kx = s.vx / SHOT_SPEED * (s.lance ? 90 : 40); e.ky = s.vy / SHOT_SPEED * (s.lance ? 90 : 40); if (s.lance) e.stagger = Math.max(e.stagger || 0, 0.35); }
               this.frame.push({ e, s, dmg, crit });
               if (this.split && !s.child && !s.reflect) this._split(e, s, enemies);
               if (s.pink) e.burn = 2.4;
               if (this.onHit) this.onHit(e, s, dmg, crit);
               this._killCheck(e);
+              if (s.lance) { s.hits.add(e); if (--s.pierce > 0) break; }
               dead = true; break;
             }
           }

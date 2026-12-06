@@ -45,9 +45,14 @@ export function drawElite(c, e, cm, t) {
     c.fillStyle = k % 3 === 0 ? 'rgba(255,220,160,0.9)' : 'rgba(255,60,70,0.7)';
     c.fillRect(Math.round(x + Math.cos(a) * rr), Math.round(y + Math.sin(a) * rr), 1, 1);
   }
-  const f = Math.floor(t * 10) % 2;
-  c.fillStyle = 'rgba(255,90,80,0.85)'; c.fillRect(Math.round(x) - 1, Math.round(y - R - 2 - f), 3, 2);
-  c.fillStyle = 'rgba(255,230,180,0.9)'; c.fillRect(Math.round(x), Math.round(y - R - 2 - f), 1, 1);
+  const f = Math.floor(t * 10) % 2, cx = Math.round(x), cy = Math.round(y - R - 3 - f);
+  // a little sign over its head tells what kind of fury it carries
+  const px = (dx, dy, col) => { c.fillStyle = col; c.fillRect(cx + dx, cy + dy, 1, 1); };
+  if (e.affix === 'swift') { for (const [dx, dy] of [[-2, -1], [-1, 0], [0, 1], [1, 0], [2, -1]]) px(dx, dy, 'rgba(255,240,120,0.95)'); px(0, -1, 'rgba(255,240,120,0.95)'); } // a chevron
+  else if (e.affix === 'warded') { for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [0, 1]]) px(dx, dy, 'rgba(140,220,255,0.95)'); } // a shield
+  else if (e.affix === 'volatile') { px(0, -1, 'rgba(255,250,200,1)'); for (const [dx, dy] of [[-1, 0], [0, 0], [1, 0], [0, 1]]) px(dx, dy, f ? 'rgba(255,90,40,1)' : 'rgba(255,170,60,1)'); } // a fuse
+  else if (e.affix === 'brood') { for (const [dx, dy] of [[-2, 0], [0, -1], [2, 0]]) px(dx, dy, 'rgba(200,150,255,0.95)'); } // three seeds
+  else { c.fillStyle = 'rgba(255,90,80,0.85)'; c.fillRect(cx - 1, cy + 1, 3, 2); c.fillStyle = 'rgba(255,230,180,0.9)'; c.fillRect(cx, cy + 1, 1, 1); }
 }
 
 // critters: bats under the catacomb ceilings, birds on the roofs, mice in the clockwork. They flee.

@@ -24,7 +24,7 @@ export class Player {
     this.waterT = 0; this.inWater = false; this.time = 0;
     this.onBreak = null;       // (tx, ty) when a plank breaks
     this.onHurt = null; this.onShield = null;
-    this.shield = 0; this.shieldT = 0; this.dodged = false;
+    this.shield = 0; this.shieldT = 0; this.dodged = false; this.impact = false;
     this.phoenix = false; this.onPhoenix = null; // Феникс: one deadly blow per rest leaves a single flame
   }
 
@@ -35,7 +35,7 @@ export class Player {
     if (!this.abilities.has('dash') || this.dashCd > 0 || this.dashT > 0) return false;
     const d = Math.hypot(dirX, dirY) || 1;
     this.dx = dirX / d; this.dy = dirY / d;
-    this.dashT = DASH_TIME; this.dashCd = DASH_CD;
+    this.dashT = DASH_TIME; this.dashCd = DASH_CD; this.dashY = this.y;
     this.inv = Math.max(this.inv, DASH_TIME);
     return true;
   }
@@ -106,7 +106,7 @@ export class Player {
     }
     for (let i = 0; i < steps; i++) {
       if (sx) { if (this._free(world, this.x + sx, this.y)) this.x += sx; else { this.vx = 0; } }
-      if (sy) { if (this._free(world, this.x, this.y + sy)) this.y += sy; else { this.vy = 0; } }
+      if (sy) { if (this._free(world, this.x, this.y + sy)) this.y += sy; else { if (this.dashT > 0 && sy > 0 && this.dy > 0.55 && this.y - this.dashY > 12) this.impact = true; this.vy = 0; } } // a falling star needs a fall
     }
   }
 

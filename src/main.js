@@ -26,6 +26,7 @@ import { Trophies } from './trophies.js';
 import { drawUrn, drawUrnGlint, drawWisp, drawElite, Critters, edgeArrow } from './extras.js';
 import { KEEP } from './game.js';
 import { TIPS, SHOP } from './dialogue.js';
+import { drawMoves } from './moves.js';
 import { drawPortal, drawAltar, drawMote, drawRuneBarrier, drawStall, drawQuestItem } from './gates-art.js';
 import { portalCenter, altarCenter, gateOpen, trialDone, trialGate, MERCHANTS, hintShown, hintTarget, TRIALS } from './quest.js';
 const QUEST_KINDS = new Set(['herb', 'sheet', 'gear']);
@@ -306,7 +307,7 @@ function handleEvents() {
       }
       case 'rest': toast = { text: 'ПЛАМЯ ВОССТАНОВЛЕНО', t: 0 }; ps.emit('ember', game.player.x, game.player.y, 16, { c: [255, 210, 120] }); break;
       case 'portal': toast = { text: ZONE_NAMES[e.zone], t: 0 }; break;
-      case 'trialStart': sound.play('bell'); shake = 0.3; ps.emit('ring', e.x, e.y, 1, { c: [210, 150, 255] }); ps.emit('burst', e.x, e.y, 30, { c: [200, 140, 255] }); toast = { text: TRIALS[e.id].name, t: 0 }; break;
+      case 'trialStart': sound.play('bell'); shake = 0.3; ps.emit('ring', e.x, e.y, 1, { c: [210, 150, 255] }); ps.emit('burst', e.x, e.y, 30, { c: [200, 140, 255] }); toast = { text: TRIALS[e.id].name, t: 0 }; plaque = { text: TRIALS[e.id].waves ? 'ЗАЛ ЗАПЕЧАТАН: ПОБЕДИ ВСЕ ВОЛНЫ' : 'СОБЕРИ ВСЕ ОГНИ ДО КОНЦА ВРЕМЕНИ', t: -1.2 }; break;
       case 'trialWave': sound.play('chime'); toast = { text: 'ВОЛНА ' + (e.wave + 1), t: 0 }; break;
       case 'trialSpawn': ps.emit('burst', e.x, e.y, 12, { c: [200, 120, 255] }); break;
       case 'mote': sound.play('pickup'); ps.emit('burst', e.x, e.y, 20, { c: [255, 230, 150] }); break;
@@ -378,6 +379,17 @@ function handleEvents() {
       case 'ending': startEnding(); break;
       case 'dodge': sound.play('dodge'); pop('УКЛОН!', e.x, e.y - 12, [170, 230, 255]); ps.emit('burst', e.x, e.y, 24, { c: [170, 220, 255] }); break;
       case 'reflect': sound.play('reflect'); ps.emit('spark', e.x, e.y, 6, { c: [255, 230, 140] }); break;
+      case 'meteor': sound.play('meteor'); shake = Math.max(shake, 0.45); freeze = Math.max(freeze, 0.07); flash = Math.max(flash, 0.15); ps.emit('burst', e.x, e.y, 34, { c: [255, 210, 120] }); ps.emit('ring', e.x, e.y, 1, { c: [255, 230, 160], r: 32 }); ps.emit('smoke', e.x, e.y, 6); if (e.n) pop('МЕТЕОР!', e.x, e.y - 18, [255, 220, 140]); break;
+      case 'whirl': sound.play('whirl'); shake = Math.max(shake, 0.4); freeze = Math.max(freeze, 0.08); ps.emit('ring', e.x, e.y, 1, { c: [255, 160, 80], r: 40, life: 0.45 }); ps.emit('ring', e.x, e.y, 1, { c: [255, 240, 200], r: 26 }); ps.emit('burst', e.x, e.y, 40, { c: [255, 150, 70] }); pop('ВИХРЬ!', e.x, e.y - 16, [255, 180, 90]); break;
+      case 'execute': sound.play('ram'); sound.play('crit'); shake = Math.max(shake, 0.3); freeze = Math.max(freeze, 0.09); ps.emit('burst', e.x, e.y, 22, { c: [255, 250, 200] }); pop('ДОБИВАНИЕ!', e.x, e.y - 12, [255, 245, 190]); break;
+      case 'charged': sound.play('charged'); ps.emit('ring', e.x, e.y, 1, { c: [255, 245, 210], r: 12 }); break;
+      case 'lance': sound.play('lance'); ps.emit('burst', e.x, e.y, 8, { c: [255, 250, 220] }); break;
+      case 'chain': sound.play('chain'); break;
+      case 'mirage': sound.play('mirage'); ps.emit('burst', e.x, e.y, 14, { c: [180, 235, 255] }); break;
+      case 'orbitHit': ps.emit('burst', e.x, e.y, 3, { c: [255, 190, 90] }); break;
+      case 'orbitBlock': sound.play('reflect'); ps.emit('burst', e.x, e.y, 6, { c: [255, 220, 150] }); break;
+      case 'wardHit': sound.play('ward'); ps.emit('burst', e.x, e.y, 6, { c: [140, 220, 255] }); break;
+      case 'pillar': sound.play('pillar'); shake = Math.max(shake, 0.2); ps.emit('burst', e.x, e.y, 10, { c: [220, 160, 255] }); break;
       case 'ram': sound.play('ram'); shake = Math.max(shake, e.boss ? 0.25 : 0.15); freeze = Math.max(freeze, 0.04); ps.emit('burst', e.x, e.y, 14, { c: [255, 210, 140] }); break;
       case 'stun': sound.play('stun'); shake = Math.max(shake, 0.35); flash = Math.max(flash, 0.25); freeze = Math.max(freeze, 0.15); pop('ОГЛУШЁН!', e.x, e.y - 24, [255, 230, 120]); break;
       case 'nova': sound.play('nova'); flash = 0.8; shake = Math.max(shake, 0.5); freeze = Math.max(freeze, 0.12); pop('СВЕРХНОВАЯ!', e.x, e.y - 14, [255, 240, 190]);
@@ -385,6 +397,7 @@ function handleEvents() {
         break;
       case 'heatFull': sound.play('heat'); ps.emit('ember', game.player.x, game.player.y, 14, { c: [255, 230, 160] }); break;
       case 'shield': sound.play('shield'); break;
+      case 'rage': sound.play('rage'); sound.play('roar'); shake = Math.max(shake, 1); flash = Math.max(flash, 0.6); freeze = Math.max(freeze, 0.3); banner = { text: 'ЯРОСТЬ!', sub: BOSSES[e.boss] ? BOSSES[e.boss].title : '', t: 0 }; ps.emit('ring', e.x, e.y, 1, { c: [255, 80, 80], r: 60, life: 0.6 }); ps.emit('darkspark', e.x, e.y, 50); break;
       case 'phase': sound.play('phase'); sound.play('roar'); shake = Math.max(shake, 0.7); flash = Math.max(flash, 0.45); freeze = Math.max(freeze, 0.2);
         pop('ЯРОСТЬ!', e.x, e.y - 30, [255, 110, 150]);
         for (let a = 0; a < 48; a++) ps.emit('darkspark', e.x, e.y, 1, { override: { vx: Math.cos(a / 48 * 6.283) * 200, vy: Math.sin(a / 48 * 6.283) * 200 } });
@@ -394,6 +407,14 @@ function handleEvents() {
       case 'explode': sound.play('explode'); shake = Math.max(shake, 0.3); ps.emit('burst', e.x, e.y, 30, { c: [170, 230, 90] }); ps.emit('darkspark', e.x, e.y, 16); break;
       case 'split': sound.play('split'); ps.emit('burst', e.x, e.y, 20, { c: [200, 160, 255] }); break;
       case 'swoop': sound.play('swoop'); break;
+      case 'bruteTell': sound.play('brute'); ps.emit('smoke', e.x, e.y + 4, 3); break;
+      case 'bruteGo': sound.play('dash'); break;
+      case 'bruteWall': sound.play('slam'); shake = Math.max(shake, 0.3); ps.emit('burst', e.x, e.y, 16, { c: [200, 180, 220] }); pop('ОГЛУШЁН!', e.x, e.y - 14, [255, 230, 140]); break;
+      case 'mortar': sound.play('mortar'); ps.emit('smoke', e.x, e.y - 8, 4); break;
+      case 'latch': sound.play('hurt'); pop('ПИЯВКА! РЫВОК!', e.x, e.y - 12, [255, 170, 200]); break;
+      case 'unlatch': sound.play('puff'); ps.emit('burst', e.x, e.y, 8, { c: [240, 200, 220] }); break;
+      case 'ward': sound.play('shield'); ps.emit('ring', e.x, e.y, 1, { c: [150, 220, 255], r: 18 }); break;
+      case 'arm': sound.play('arm'); break;
       case 'charge': sound.play('charge'); break;
       case 'zap': sound.play('zap'); shake = Math.max(shake, 0.12); break;
       case 'blink': sound.play('blink'); ps.emit('spark', e.x, e.y, 6, { c: [200, 200, 255] }); break;
@@ -523,10 +544,12 @@ function sceneState(playing) {
       for (const o of altars) drawAltar(c, o.x - cm.x, o.y - cm.y, o.a.id, tt, o.done, g.trial && g.trial.id === o.a.id, false);
       motes.forEach((m, k) => drawMote(c, m.x - cm.x, m.y - cm.y, tt, k));
       for (const gt of barriers) drawRuneBarrier(c, gt.tiles, cm, tt);
+      if (g.trial && g.trial.doors.length) drawRuneBarrier(c, g.trial.doors, cm, tt);
       if (g.bundle) drawBundle(c, g.bundle, cm, tt);
       drawShots(c, g.combat, cm, tt);
       drawFightFx(c, g, cm, tt, hide);
       drawHazards(c, g, cm, tt);
+      drawMoves(c, g, cm, tt);
       drawPickups(c, g.combat, cm, tt);
       for (const o of sleepers) drawSleeperGlow(c, o.x - cm.x, o.y - cm.y, tt);
       for (const o of pends) drawPendulum(c, o.pd.x - cm.x, o.pd.y - cm.y, o.b.x - cm.x, o.b.y - cm.y, false, tt);
@@ -733,8 +756,9 @@ function frame(now) {
     // arrows at the screen edge: shadows close by but out of sight, the wisp, the lost sparks
     const p = game.player, off = (x, y) => x < cf.x || x > cf.x + view.w || y < cf.y + (view.safeTop || 0) || y > cf.y + view.h - (view.safeBot || 0);
     let na = 0;
+    if (game.trial) for (const e of game.trial.foes) if (e.alive && off(e.x, e.y)) edgeArrow(uctx, view, e.x - cf.x, e.y - cf.y, [210, 150, 255], t, view.safeTop || 0, view.safeBot || 0);
     for (const e of game.enemies) {
-      if (!e.alive || e.prop || na > 5 || Math.abs(e.x - p.x) > 200 || Math.abs(e.y - p.y) > 240 || !off(e.x, e.y)) continue;
+      if (!e.alive || e.prop || e.trial || na > 5 || Math.abs(e.x - p.x) > 200 || Math.abs(e.y - p.y) > 240 || !off(e.x, e.y)) continue;
       edgeArrow(uctx, view, e.x - cf.x, e.y - cf.y, e.elite ? [255, 90, 90] : [220, 120, 200], t, view.safeTop || 0, view.safeBot || 0); na++;
     }
     if (game.wisp && off(game.wisp.x, game.wisp.y)) edgeArrow(uctx, view, game.wisp.x - cf.x, game.wisp.y - cf.y, [170, 230, 255], t, view.safeTop || 0, view.safeBot || 0);

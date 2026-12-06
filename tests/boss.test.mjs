@@ -47,16 +47,17 @@ test('doors close when the flame enters the arena and open on defeat', () => {
   assert.equal(defeated, 1);
 });
 
-test('phases change at two thirds and one third of health', () => {
+test('phases change at two thirds, one third and a fifth (the rage) of health', () => {
   const { boss } = setup();
-  assert.equal(boss.hp, 70); assert.equal(boss.phase, 1);
-  boss.onHit(23); assert.equal(boss.phase, 1);
+  assert.equal(boss.hp, 85); assert.equal(boss.phase, 1);
+  boss.onHit(28); assert.equal(boss.phase, 1);
   boss.onHit(1); assert.equal(boss.phase, 2);
-  boss.onHit(23); assert.equal(boss.phase, 3);
+  boss.onHit(28); assert.equal(boss.phase, 3);
+  boss.onHit(11); assert.equal(boss.phase, 4, 'the rage below a fifth');
 });
 
 test('every attack is preceded by a tell of at least 0.6 s, in every phase', () => {
-  for (const hp of [70, 35, 15]) {
+  for (const hp of [85, 42, 25, 12]) {
     const { boss, p, ctx } = setup();
     boss.hp = hp;
     p.x = px(11, 6).x; p.y = px(11, 6).y; p.inv = 999;
@@ -68,8 +69,9 @@ test('every attack is preceded by a tell of at least 0.6 s, in every phase', () 
     sim(20, (dt) => { t += dt; boss.update(dt, ctx); });
     assert.ok(gaps.length >= 4, `attacks at hp ${hp}: ${gaps.length}`);
     for (const g of gaps) assert.ok(g >= 0.6 - 1e-9, `tell ${g}`);
-    if (hp === 35) assert.ok(kinds.has('web'), 'phase 2 uses webs');
-    if (hp === 15) assert.ok(kinds.has('summon'), 'phase 3 summons');
+    if (hp === 42) assert.ok(kinds.has('web') && kinds.has('rain'), 'phase 2 uses webs and venom rain');
+    if (hp === 25) assert.ok(kinds.has('summon') && kinds.has('skitter'), 'phase 3 summons and skitters');
+    if (hp === 12) assert.ok(kinds.has('cage'), 'the rage cages');
   }
 });
 
@@ -121,13 +123,13 @@ test('raven: three phases; every attack follows a tell of at least 0.6 s; all fo
     if (type === 'tell') tellAt = t;
     if (type === 'attack') { minTell = Math.min(minTell, t - tellAt); seen.add(name); }
   };
-  for (const hp of [80, 50, 20]) {
+  for (const hp of [100, 60, 30, 15]) {
     boss.hp = hp;
-    sim(14, (dt) => { t += dt; p.inv = 1; boss.update(dt, ctx); c.update(dt, p, [], ctx.world); });
-    assert.equal(boss.phase, hp > 60 ? 1 : hp > 30 ? 2 : 3);
+    sim(22, (dt) => { t += dt; p.inv = 1; boss.update(dt, ctx); c.update(dt, p, [], ctx.world); });
+    assert.equal(boss.phase, hp > 80 ? 1 : hp > 40 ? 2 : hp > 24 ? 3 : 4);
   }
   assert.ok(minTell >= 0.6, `tell ${minTell}`);
-  for (const a of ['dive', 'feathers', 'gust', 'summon']) assert.ok(seen.has(a), a);
+  for (const a of ['dive', 'feathers', 'gust', 'summon', 'rings', 'triple', 'tempest']) assert.ok(seen.has(a), a);
   assert.ok(spawned.includes('moth'));
 });
 

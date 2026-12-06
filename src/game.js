@@ -11,6 +11,7 @@ import { ShadeBoss } from './shade.js';
 import { BOSSES } from './map.js';
 import { makeRng } from './rng.js';
 import { updateHazards } from './hazards.js';
+import { movesInit, movesUpdate, onDash } from './moves.js';
 import { fightUpdate, armBoss, addPoise, breakCombo, NOVA_R, NOVA_DMG, POISE, SLOW_K } from './fight.js';
 import { lineOfSight } from './combat.js';
 import { LINES, SHOP } from './dialogue.js';
@@ -23,8 +24,10 @@ export const FLASH_R = 64, FLASH_DMG = 3, FLASH_CD = 4;
 const center = (o) => ({ x: o.x * TS + 4, y: -(o.y + 1) * TS + 4 });
 const key = (x, y) => x + ',' + y;
 // shop abilities a New Game+ carries over
-export const KEEP = ['flash', 'shield', 'blaze', 'split', 'magnet', 'coal', 'phoenix'];
-const NO_ELITE = new Set(['moth', 'egg', 'shardling']);
+export const KEEP = ['flash', 'shield', 'blaze', 'split', 'magnet', 'coal', 'phoenix', 'orbit', 'chain', 'mirage'];
+const NO_ELITE = new Set(['moth', 'egg', 'shardling', 'mine', 'leech']);
+// what an elite carries besides its fury: speed, a ward that grows back, a burst at death, a brood
+export const AFFIXES = ['swift', 'warded', 'volatile', 'brood'];
 
 export class Game {
   constructor(seed, store, saveData = null, opts = {}) {
@@ -49,7 +52,7 @@ export class Game {
     this.player.onHurt = () => { this.events.push({ type: 'hurt' }); this.heat = Math.max(0, this.heat - 0.35); breakCombo(this); this.hurtInFight = true; };
     this.player.onPhoenix = () => { this.events.push({ type: 'phoenix', x: this.player.x, y: this.player.y }); breakCombo(this); };
     this.player.onShield = (up) => this.events.push({ type: up ? 'shield' : 'shieldBreak', x: this.player.x, y: this.player.y });
-    this.heat = 0; this.heatIdle = 0; this.trail = []; this.rammed = new Set(); this.slowT = 0; this.dodgeCd = 0; this.hazards = []; this.history = [];
+    this.heat = 0; this.heatIdle = 0; this.trail = []; this.rammed = new Set(); this.slowT = 0; this.dodgeCd = 0; this.hazards = []; this.history = []; movesInit(this);
     if (d) this._apply(d);
     this._placeAt(this.lastGreat);
     const make = (id, Cls, dead) => {
@@ -127,7 +130,7 @@ export class Game {
   get sparks() { return this.player.sparks; }
   get items() { return this.world.items.filter(i => !this.collected.has(i.id)); }
 
-  ctx() { return { player: this.player, world: this.world, combat: this.combat, rng: this.rng, spawn: (k, x, y) => this.enemies.push({ ...makeEnemy(k, x, y), summoned: true }), event: (e) => this.events.push(e), hazard: (h) => this.hazards.push({ t: 0, ...h }) }; }
+  ctx() { return { player: this.player, world: this.world, combat: this.combat, rng: this.rng, spawn: (k, x, y) => this.enemies.push({ ...makeEnemy(k, x, y), summoned: true }), foes: this.enemies, event: (e) => this.events.push(e), hazard: (h) => this.hazards.push({ t: 0, ...h }) }; }
 
   // what shadows leave when they fall: a Гнилушка bursts (hurting the flame and other shadows),
   // a Друза breaks into three splinters
@@ -136,8 +139,8 @@ export class Game {
     for (const e of this.enemies) {
       if (e.alive || e.done) continue;
       e.done = true;
-      if (e.kind === 'bloat') {
-        const R = 30;
+      if (e.kind === 'bloat' || e.kind === 'mine' || e.affix === 'volatile') {
+        const R = e.kind === 'mine' ? 32 : 30;
         if (Math.hypot(p.x - e.x, p.y - e.y) < R - 4) p.hurt(1);
         for (const o of this.enemies) {
           if (o === e || !o.alive) continue;
@@ -150,6 +153,10 @@ export class Game {
         this.events.push({ type: 'explode', x: e.x, y: e.y });
       } else if (e.kind === 'geode') {
         for (let k = 0; k < 3; k++) { const a = k * 2.094 + 0.3, s = makeEnemy('shardling', e.x + Math.cos(a) * 4, e.y + Math.sin(a) * 4); s.kx = Math.cos(a) * 120; s.ky = Math.sin(a) * 120; s.stagger = 0.3; s.summoned = true; born.push(s); }
+        this.events.push({ type: 'split', x: e.x, y: e.y });
+      }
+      if (e.affix === 'brood') { // a brood elite breaks into little ones
+        for (let k = 0; k < 3; k++) { const a = k * 2.094, s = makeEnemy(e.kind === 'flyer' || e.kind === 'moth' ? 'moth' : 'shardling', e.x + Math.cos(a) * 4, e.y + Math.sin(a) * 4); s.kx = Math.cos(a) * 100; s.ky = Math.sin(a) * 100; s.stagger = 0.3; s.summoned = true; born.push(s); }
         this.events.push({ type: 'split', x: e.x, y: e.y });
       }
     }
@@ -210,7 +217,12 @@ export class Game {
     const pct = Math.min(60, 12 + 18 * this.ng), hpK = 1 + 0.5 * this.ng;
     this.enemies = this.world.spawns.filter(s => s.kind !== 'boss').map((s, i) => {
       const e = makeEnemy(s.kind, s.x * TS + 4, -(s.y + 1) * TS + 4);
-      if (!NO_ELITE.has(e.kind) && ((i + 1) * 2654435761 >>> 0) % 100 < pct) { e.elite = true; e.hp = e.maxHp = Math.round(e.hp * 2.2); e.sparks *= 3; e.r += 1; }
+      const h = ((i + 1) * 2654435761) >>> 0;
+      if (!NO_ELITE.has(e.kind) && h % 100 < pct) {
+        e.elite = true; e.hp = e.maxHp = Math.round(e.hp * 2.2); e.sparks *= 3; e.r += 1;
+        e.affix = AFFIXES[(h >>> 8) % AFFIXES.length];
+        if (e.affix === 'warded') { e.ward = e.wardMax = 3; }
+      }
       if (hpK > 1) e.hp = e.maxHp = Math.round(e.hp * hpK);
       return e;
     });
@@ -366,7 +378,7 @@ export class Game {
     if (id === 'shard') this._gainShard();
     if (id === 'flash') { this.player.abilities.add('flash'); this.say('flashGot'); }
     if (id === 'magnet' || id === 'coal' || id === 'phoenix') { p.abilities.add(id); this.say(id + 'Got'); this._powerUp(); if (id === 'phoenix') p.phoenix = true; }
-    if (id === 'shield' || id === 'blaze' || id === 'split') { this.player.abilities.add(id); this.say(id + 'Got'); this._powerUp(); if (id === 'shield') this.player.shieldT = 99; }
+    if (id === 'shield' || id === 'blaze' || id === 'split' || id === 'orbit' || id === 'chain' || id === 'mirage') { this.player.abilities.add(id); this.say(id + 'Got'); this._powerUp(); if (id === 'shield') this.player.shieldT = 99; }
     this.events.push({ type: 'buy', id });
     this.save();
     return true;
@@ -487,7 +499,7 @@ export class Game {
     p.sparks = 0; p.hp = p.maxHp; p.inv = 1.5; this.stats.deaths++;
     if (this.trial) endTrial(this, false);
     this.events.push({ type: 'death', x: p.x, y: p.y });
-    this.combat.shots.length = 0; this.heat = 0; this.trail = []; this.slowT = 0; this.hazards = []; this.wisp = null; this.dashBuf = null; breakCombo(this);
+    this.combat.shots.length = 0; this.heat = 0; this.trail = []; this.slowT = 0; this.hazards = []; this.wisp = null; this.dashBuf = null; breakCombo(this); movesInit(this);
     for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); b.stun = 0; b.poise = 0; b.trans = 0; b.lastPhase = 0; } // the arena resets
     this._placeAt(this.lastGreat);
     this._spawnEnemies();
@@ -504,8 +516,8 @@ export class Game {
     if (input.flash) this._flash();
     const dashTo = input.dash || (input.tap && { x: input.tap.x - p.x, y: input.tap.y - p.y });
     // a press while the dash recharges is kept for a moment and fires as soon as it can
-    if (dashTo) { if (p.dash(dashTo.x, dashTo.y)) { this.events.push({ type: 'dash' }); this.dashBuf = null; } else if (p.abilities.has('dash')) this.dashBuf = { x: dashTo.x, y: dashTo.y, t: 0.25 }; }
-    else if (this.dashBuf) { this.dashBuf.t -= dt; if (p.dash(this.dashBuf.x, this.dashBuf.y)) { this.events.push({ type: 'dash' }); this.dashBuf = null; } else if (this.dashBuf.t <= 0) this.dashBuf = null; }
+    if (dashTo) { if (p.dash(dashTo.x, dashTo.y)) { this.events.push({ type: 'dash' }); onDash(this); this.dashBuf = null; } else if (p.abilities.has('dash')) this.dashBuf = { x: dashTo.x, y: dashTo.y, t: 0.25 }; }
+    else if (this.dashBuf) { this.dashBuf.t -= dt; if (p.dash(this.dashBuf.x, this.dashBuf.y)) { this.events.push({ type: 'dash' }); onDash(this); this.dashBuf = null; } else if (this.dashBuf.t <= 0) this.dashBuf = null; }
     // the stick sets a point ahead of the flame; full tilt = full speed, half tilt = half speed
     const s = input.stick, target = s && (s.x || s.y) ? { x: p.x + s.x * 28, y: p.y + s.y * 28 } : input.target || null;
     p.update(dt, w, target);
@@ -513,7 +525,7 @@ export class Game {
     const ctx = this.ctx(), live = [];
     for (const e of this.enemies) {
       if (!e.alive) continue;
-      if (Math.abs(e.x - p.x) < ACTIVE && Math.abs(e.y - p.y) < ACTIVE) { if (!e.prop) updateEnemy(e, e.elite ? dt * 1.2 : dt, ctx); else e.flash = Math.max(0, e.flash - dt); live.push(e); }
+      if (Math.abs(e.x - p.x) < ACTIVE && Math.abs(e.y - p.y) < ACTIVE) { if (!e.prop) updateEnemy(e, e.elite ? dt * (e.affix === 'swift' ? 1.55 : 1.2) : dt, ctx); else e.flash = Math.max(0, e.flash - dt); live.push(e); }
     }
     for (const b of this.bosses) {
       if (!b.active && Math.hypot(b.x - p.x, b.y - p.y) > ACTIVE * 1.5) continue;
@@ -526,7 +538,8 @@ export class Game {
           this.combat.shots = this.combat.shots.filter(s => !s.hostile);
           const dx = p.x - b.x, dy = p.y - b.y, d = Math.hypot(dx, dy) || 1;
           if (d < 90) { p.vx += dx / d * 260; p.vy += dy / d * 260; }
-          this.events.push({ type: 'phase', boss: b.id, x: b.x, y: b.y, phase: b.phase });
+          this.events.push({ type: b.phase >= 4 ? 'rage' : 'phase', boss: b.id, x: b.x, y: b.y, phase: b.phase });
+          if (b.phase >= 4) { b.trans = 1.8; this.hazards = this.hazards.filter(h => h.friendly); }
         }
         b.lastPhase = b.phase;
       }
@@ -536,6 +549,7 @@ export class Game {
       if (b.alive && b.active) live.push(b);
     }
     this.combat.update(dt, p, live, w);
+    movesUpdate(this, dt, live, !!target);
     fightUpdate(this, dt, live);
     updateHazards(this, dt);
     this._deaths();

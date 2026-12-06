@@ -189,6 +189,18 @@ export class Sound {
       case 'portal': { this._sweep(110, 880, 'sine', t, 0.8, 0.09); this._sweep(220, 1760, 'triangle', t + 0.05, 0.7, 0.03); const ch = K(); ch.forEach((f, i) => this._fm(f * 2, 3, 0.8, t + 0.35 + i * 0.06, 1.4, 0.04)); this._noise(t, 0.9, 0.05, 3000, 0.7, 'bandpass'); break; }
       case 'chime': [392, 587.33, 783.99].forEach((f, i) => this._fm(f, 2.76, 1.2, t + i * 0.02, 2.4, 0.06)); break;
       case 'echo': [659.25, 783.99, 987.77, 1318.5].forEach((f, i) => { this._tone(f, 'sine', t + i * 0.18, 1.8, 0.05, this.echo); this._tone(f, 'sine', t + i * 0.18, 1.8, 0.04); }); break;
+      case 'meteor': this._sweep(120, 30, 'sine', t, 0.6, 0.45); this._noise(t, 0.5, 0.32, 900, 0.8, 'lowpass', 80); this._sweep(1500, 200, 'sawtooth', t, 0.12, 0.04); break;
+      case 'whirl': { this._noise(t, 0.55, 0.22, 900, 1.2, 'bandpass', 4200); this._sweep(200, 900, 'sawtooth', t, 0.35, 0.05); const ch = K(); ch.forEach((f, i) => this._fm(f * 2, 2, 1.2, t + 0.05 + i * 0.03, 0.5, 0.035)); break; }
+      case 'charged': { const ch = K(); this._fm(ch[0] * 4, 3.01, 1, t, 0.5, 0.05); this._tone(ch[2 % ch.length] * 4, 'sine', t + 0.06, 0.4, 0.03); break; }
+      case 'lance': this._sweep(2600, 500, 'sawtooth', t, 0.16, 0.05); this._sweep(1300, 260, 'sine', t, 0.2, 0.08); this._noise(t, 0.1, 0.08, 5000, 2, 'highpass'); break;
+      case 'chain': this._noise(t, 0.25, 0.14, 4500, 2.5, 'bandpass', 900); this._sweep(3000, 400, 'square', t, 0.12, 0.03); this._sweep(2400, 700, 'square', t + 0.05, 0.1, 0.025); break;
+      case 'mirage': this._sweep(600, 1800, 'sine', t, 0.18, 0.05); this._noise(t, 0.2, 0.12, 2400, 1, 'bandpass', 500); this._sweep(110, 50, 'sine', t, 0.2, 0.18); break;
+      case 'ward': this._fm(1318.5, 1.5, 2, t, 0.25, 0.05); this._noise(t, 0.08, 0.05, 7000, 2, 'highpass'); break;
+      case 'pillar': this._noise(t, 0.5, 0.25, 600, 0.8, 'lowpass', 2400); this._sweep(80, 240, 'sawtooth', t, 0.35, 0.05); break;
+      case 'brute': this._sweep(90, 40, 'square', t, 0.4, 0.08); this._noise(t, 0.35, 0.2, 400, 1, 'lowpass', 100); break;
+      case 'mortar': this._sweep(300, 90, 'sine', t, 0.25, 0.2); this._noise(t, 0.15, 0.12, 1500, 1); break;
+      case 'arm': for (let i = 0; i < 3; i++) this._tone(1760, 'square', t + i * 0.12, 0.05, 0.03); break;
+      case 'rage': { this._sweep(220, 40, 'sawtooth', t, 2, 0.16); this._sweep(160, 30, 'square', t, 1.8, 0.08); this._noise(t, 1.8, 0.3, 300, 0.6, 'lowpass', 60); const ch = K(); ch.forEach((f, i) => this._tone(f / 4, 'sawtooth', t + i * 0.05, 2, 0.04)); break; }
       case 'heart': this._sweep(110, 52, 'sine', t, 0.15, 0.26); this._sweep(100, 48, 'sine', t + 0.22, 0.13, 0.17); break;
     }
   }

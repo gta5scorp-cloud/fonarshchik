@@ -2,7 +2,7 @@
 // trials that break the rune seals on the lairs, side quests, the merchants' stalls and gentle hints.
 // Pure game logic and text, no DOM. Works on a Game (game.js) passed in as g.
 import { TILE, isSolid } from './world.js';
-import { makeEnemy } from './enemies.js';
+import { GROUNDED, makeEnemy } from './enemies.js';
 import { ECHOES, RESIDENTS } from './story.js';
 import { ZONE_NAMES } from './map.js';
 
@@ -35,14 +35,14 @@ export function gateList(g) {
 }
 
 // ---- trials ----
-// waves: shadows come in three waves around the altar; stray too far and the trial is lost.
+// waves: the hall is sealed with runes and shadows rise in it in waves; beat every one of them.
 // race: motes of light scattered through the hall; touch them all before the time runs out
 export const TRIALS = {
-  catacombs: { name: 'ИСПЫТАНИЕ КОСТЕЙ', waves: [[['crawler', 3]], [['flyer', 2], ['spitter', 2]], [['guard', 1], ['crawler', 2], ['bloat', 1]]] },
+  catacombs: { name: 'ИСПЫТАНИЕ КОСТЕЙ', waves: [[['crawler', 3], ['leech', 1]], [['flyer', 2], ['spitter', 2]], [['brute', 1], ['guard', 1], ['crawler', 2], ['bloat', 1]]] },
   roofs: { name: 'ИСПЫТАНИЕ ВЕТРА', motes: 8, time: 55 },
-  clock: { name: 'ИСПЫТАНИЕ МАЯТНИКА', waves: [[['cog', 3]], [['sentry', 2], ['cog', 2]], [['guard', 1], ['sentry', 1], ['cog', 3]]] },
+  clock: { name: 'ИСПЫТАНИЕ МАЯТНИКА', waves: [[['cog', 3]], [['sentry', 2], ['cog', 2], ['warden', 1]], [['brute', 1], ['guard', 1], ['sentry', 1], ['cog', 2]]] },
   crystal: { name: 'ИСПЫТАНИЕ ЭХА', motes: 9, time: 60 },
-  lighthouse: { name: 'ПОСЛЕДНЕЕ ИСПЫТАНИЕ', waves: [[['wraith', 2], ['moth', 2]], [['wraith', 2], ['prism', 2]], [['wraith', 3], ['cog', 2], ['prism', 1]]] },
+  lighthouse: { name: 'ПОСЛЕДНЕЕ ИСПЫТАНИЕ', waves: [[['wraith', 2], ['moth', 2], ['mine', 2]], [['wraith', 2], ['prism', 2], ['warden', 1]], [['wraith', 2], ['brute', 1], ['mortar', 1], ['prism', 1]], [['wraith', 3], ['warden', 1], ['geode', 1]]] },
 };
 export const TRIAL_R = 210; // px: how far from a waves altar the flame may go
 export const trialDone = (g, id) => g.seen.has('trial-' + id);
@@ -76,35 +76,62 @@ function reachable(g, room, sx, sy) {
 export function startTrial(g, a) {
   const T = TRIALS[a.id];
   if (!T || g.trial || trialDone(g, a.id)) return false;
-  g.trial = { id: a.id, kind: a.kind, altar: a, wave: 0, foes: [], t: 0, delay: 0.8, motes: [] };
+  const room = g.world.byId[a.room];
+  g.trial = { id: a.id, kind: a.kind, altar: a, room, wave: 0, foes: [], t: 0, delay: 1.2, motes: [], doors: [] };
+  const spots = reachable(g, room, a.x, a.y + 1);
   if (a.kind === 'race') {
-    const room = g.world.byId[a.room], spots = reachable(g, room, a.x, a.y + 1).filter(([x, y]) => g.world.open(x, y, 1));
-    const c = altarCenter(a), picked = [];
+    const open = spots.filter(([x, y]) => g.world.open(x, y, 1)), c = altarCenter(a), picked = [];
     // spread them out: each new mote as far from the others as the hall allows (a few candidates each)
-    for (let k = 0; k < T.motes && spots.length; k++) {
+    for (let k = 0; k < T.motes && open.length; k++) {
       let best = null, bd = -1;
       for (let j = 0; j < 24; j++) {
-        const s = spots[Math.floor(g.rng() * spots.length)], px = s[0] * TS + 4, py = -(s[1] + 1) * TS + 4;
+        const s = open[Math.floor(g.rng() * open.length)], px = s[0] * TS + 4, py = -(s[1] + 1) * TS + 4;
         const d = Math.min(Math.hypot(px - c.x, py - c.y), ...picked.map(m => Math.hypot(m.x - px, m.y - py)));
         if (d > bd) { bd = d; best = { x: px, y: py, got: false }; }
       }
       picked.push(best);
     }
     g.trial.motes = picked; g.trial.left = T.time;
+  } else {
+    // the hall becomes an arena: runes seal its ways out, the shadows already there melt away,
+    // and the waves rise only where the flame can reach them, near the stone
+    g.trial.spots = spots.filter(([x, y]) => Math.abs(x - a.x) <= 22 && Math.abs(y - a.y) <= 18 && Math.abs(x - a.x) + Math.abs(y - a.y) >= 5);
+    if (g.trial.spots.length < 8) g.trial.spots = spots;
+    sealRoom(g, room, true);
+    for (const e of g.enemies) if (e.alive && !e.prop && inRoom(room, e)) { e.alive = false; e.done = true; g.events.push({ type: 'trialSpawn', x: e.x, y: e.y }); }
   }
   g.events.push({ type: 'trialStart', id: a.id, x: altarCenter(a).x, y: altarCenter(a).y });
   return true;
 }
 
+// is a body (world px) inside a room's tiles
+export const inRoom = (r, o) => { const tx = Math.floor(o.x / TS), ty = -Math.floor(o.y / TS) - 1; return tx >= r.x0 && tx <= r.x1 && ty >= r.y0 && ty <= r.y1; };
+
+// rune walls across every way out of the hall (the ring of tiles just outside it)
+function sealRoom(g, r, close) {
+  const w = g.world, tr = g.trial;
+  if (close) {
+    const ring = [];
+    for (let x = r.x0 - 1; x <= r.x1 + 1; x++) ring.push([x, r.y1 + 1], [x, r.y0 - 1]);
+    for (let y = r.y0; y <= r.y1; y++) ring.push([r.x0 - 1, y], [r.x1 + 1, y]);
+    tr.doors = ring.filter(([x, y]) => { const t = w.get(x, y); return t === TILE.AIR || t === TILE.WATER; }).map(([x, y]) => [x, y, w.get(x, y)]);
+    for (const [x, y] of tr.doors) w.set(x, y, TILE.VOID);
+  } else {
+    for (const [x, y, t] of tr.doors) if (w.get(x, y) === TILE.VOID) w.set(x, y, t);
+    tr.doors = [];
+  }
+}
+
 function spawnWave(g) {
-  const tr = g.trial, a = tr.altar, w = g.world, list = TRIALS[tr.id].waves[tr.wave];
+  const tr = g.trial, w = g.world, list = TRIALS[tr.id].waves[tr.wave], p = g.player;
   for (const [kind, n] of list) for (let k = 0; k < n; k++) {
-    const grounded = kind === 'crawler' || kind === 'spitter' || kind === 'guard';
-    for (let tries = 0; tries < 60; tries++) {
-      const x = a.x + Math.round((g.rng() - 0.5) * 34), y = a.y + Math.floor(g.rng() * 16);
-      if (Math.abs(x - a.x) < 4) continue;
-      if (grounded ? !(isSolid(w.get(x, y - 1)) && w.open(x, y + 1, 1)) : !w.open(x, y, 2)) continue;
-      const e = makeEnemy(kind, x * TS + 4, -(y + 1) * TS + 4);
+    const grounded = GROUNDED.has(kind);
+    for (let tries = 0; tries < 80; tries++) {
+      const [x, y] = tr.spots[Math.floor(g.rng() * tr.spots.length)];
+      if (grounded ? !(isSolid(w.get(x, y - 1)) && w.open(x, y + 1, 1)) : !w.open(x, y, tries < 50 ? 2 : 1)) continue;
+      const ex = x * TS + 4, ey = -(y + 1) * TS + 4;
+      if (Math.hypot(ex - p.x, ey - p.y) < 36 && tries < 70) continue; // never right on top of the flame
+      const e = makeEnemy(kind, ex, ey);
       e.trial = true; e.summoned = true; e.flash = 0.4; e.sparks = Math.ceil(e.sparks / 2);
       if (g.ng) e.hp = e.maxHp = Math.round(e.hp * (1 + 0.5 * g.ng));
       g.enemies.push(e); tr.foes.push(e);
@@ -117,6 +144,7 @@ function spawnWave(g) {
 export function endTrial(g, won) {
   const tr = g.trial; if (!tr) return;
   for (const e of tr.foes) if (e.alive) { e.alive = false; e.done = true; }
+  if (tr.doors && tr.doors.length) sealRoom(g, tr.room, false);
   g.trial = null;
   const c = altarCenter(tr.altar);
   if (!won) { g.events.push({ type: 'trialFail', id: tr.id, x: c.x, y: c.y }); return; }
@@ -129,13 +157,22 @@ export function endTrial(g, won) {
   g.save();
 }
 
+const w0open = (g, x, y) => g.world.open(x, y, 1);
 export function trialUpdate(g, dt) {
   const tr = g.trial; if (!tr) return;
   const p = g.player, c = altarCenter(tr.altar);
   tr.t += dt;
   if (tr.kind === 'waves') {
-    if (Math.hypot(p.x - c.x, p.y - c.y) > TRIAL_R) return endTrial(g, false);
+    if (!inRoom(tr.room, p) && Math.hypot(p.x - c.x, p.y - c.y) > TRIAL_R) return endTrial(g, false);
     if (tr.delay > 0) { tr.delay -= dt; if (tr.delay <= 0) spawnWave(g); return; }
+    // a shadow that strays out of the hall (thrown, flying wide) is pulled back in by the runes
+    for (const e of tr.foes) if (e.alive && !inRoom(tr.room, e) && tr.spots.length) {
+      const [x, y] = tr.spots[Math.floor(g.rng() * tr.spots.length)];
+      if (!w0open(g, x, y)) continue;
+      e.x = e.hx = x * TS + 4; e.y = e.hy = -(y + 1) * TS + 4; e.vx = e.vy = 0; e.flash = 0.3;
+      if (e.tile) { e.tile = [x, y]; e.prev = [x, y]; }
+      g.events.push({ type: 'trialSpawn', x: e.x, y: e.y });
+    }
     if (tr.foes.some(e => e.alive)) return;
     tr.wave++;
     if (tr.wave >= TRIALS[tr.id].waves.length) return endTrial(g, true);

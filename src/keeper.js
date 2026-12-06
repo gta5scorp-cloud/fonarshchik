@@ -6,8 +6,12 @@
 //   reverse - the numerals flare, then both hands spin backwards, fast, for a while;
 //   stop    - (phase 2+) the clock stops: every shot hangs in the air, a ring of splinters
 //             appears round the flame, then time starts again and all of it flies at the flame;
-//   summon  - (last phase) little cogs drop out of the mechanism.
+//   summon  - (last phase) little cogs drop out of the mechanism;
+//   pendulum- (phase 2+) a ghost pendulum swings a beam of light across the dial, there and back;
+//   gears   - (phase 2+) marks on the ceiling, then brass gears fall through them;
+//   midnight- (rage, below a fifth) both hands strike at once and the hub tolls rings of brass.
 import { TILE } from './world.js';
+import { floorBelow } from './hazards.js';
 
 const TS = 8, TELL = 0.85;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -15,7 +19,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 export class KeeperBoss {
   constructor(arena) {
     this.arena = arena; this.kind = 'keeper';
-    this.maxHp = 125; this.hp = 125; this.r = 13; this.sparks = 40;
+    this.maxHp = 150; this.hp = 150; this.r = 13; this.sparks = 40;
     this.alive = true; this.active = false; this.defeated = false;
     const cx = Math.floor((arena.x0 + arena.x1) / 2), cy = Math.floor((arena.y0 + arena.y1) / 2);
     this.x = cx * TS + 4; this.y = -(cy + 1) * TS + 4;
@@ -24,7 +28,7 @@ export class KeeperBoss {
     this.reset();
   }
 
-  get phase() { return this.hp > this.maxHp * 2 / 3 ? 1 : this.hp > this.maxHp / 3 ? 2 : 3; }
+  get phase() { return this.hp > this.maxHp * 2 / 3 ? 1 : this.hp > this.maxHp / 3 ? 2 : this.hp > this.maxHp * 0.2 ? 3 : 4; }
 
   reset() {
     this.hp = this.maxHp; this.active = false; this._closed = false;
@@ -80,7 +84,7 @@ export class KeeperBoss {
       }
       return;
     }
-    const fast = this.phase === 3 ? 1.5 : this.phase === 2 ? 1.25 : 1;
+    const fast = this.phase >= 4 ? 1.75 : this.phase >= 3 ? 1.5 : this.phase === 2 ? 1.25 : 1, rage = this.phase >= 4 ? 0.7 : 1;
     { const dx = player.x - this.x, dy = player.y - this.y, d = Math.hypot(dx, dy) || 1; this.look = { x: Math.round(dx / d * 2), y: Math.round(dy / d * 2) }; }
     if (!this.active) {
       for (const h of this.hands) h.a += h.sp * 0.25 * dt; // ticking over quietly
@@ -108,10 +112,10 @@ export class KeeperBoss {
       case 'wait':
         this.timer -= dt;
         if (this.timer <= 0 && this.rev <= 0 && this.stopT <= 0) {
-          const plan = this.phase === 1 ? ['tick', 'chime', 'tick'] : this.phase === 2 ? ['tick', 'stop', 'reverse', 'tick', 'chime'] : ['tick', 'summon', 'chime', 'stop', 'reverse', 'tick'];
+          const plan = this.phase === 1 ? ['tick', 'chime', 'tick', 'gears'] : this.phase === 2 ? ['tick', 'pendulum', 'stop', 'reverse', 'gears', 'tick', 'chime'] : this.phase === 3 ? ['tick', 'summon', 'pendulum', 'chime', 'stop', 'gears', 'reverse', 'tick'] : ['midnight', 'pendulum', 'gears', 'stop', 'midnight', 'reverse', 'chime'];
           this.next = plan[this.cycle++ % plan.length];
-          this.state = 'tell'; this.timer = TELL; this.shake = TELL * 0.6;
-          if (this.next === 'tick') this.aim = Math.atan2(player.y - this.y, player.x - this.x);
+          this.state = 'tell'; this.timer = Math.max(0.62, TELL * rage); this.shake = TELL * 0.6;
+          if (this.next === 'tick' || this.next === 'midnight') this.aim = Math.atan2(player.y - this.y, player.x - this.x);
           this._emit('tell', this.next);
         }
         break;
@@ -140,18 +144,34 @@ export class KeeperBoss {
             this.stopT = 1.4;
           } else if (this.next === 'reverse') {
             this.rev = 2.2;
+          } else if (this.next === 'midnight') { // both hands at once: the long one at the flame, the short one across its path
+            this.hands[0].strike = { from: this.hands[0].a, to: this.hands[0].a + wrap(this.aim - this.hands[0].a), t: 0 };
+            const a2 = this.aim + (Math.random() < 0.5 ? 0.55 : -0.55);
+            this.hands[1].strike = { from: this.hands[1].a, to: this.hands[1].a + wrap(a2 - this.hands[1].a), t: -0.25 };
+            if (ctx.hazard) for (let k = 0; k < 2; k++) ctx.hazard({ kind: 'ring', x: this.x, y: this.y, r0: 16, sp: 80, gap: this.aim + Math.PI + k * 1.6, gw: 0.9, life: 2.6, t: -0.3 - k * 0.5, col: [255, 210, 110] });
+          } else if (this.next === 'pendulum' && ctx.hazard) { // a ghost pendulum from the top of the dial, there and back
+            const { x0, x1, y1, y0 } = this.arena, px = (x0 + x1 + 1) / 2 * TS, py = -(y1 + 1) * TS + 6, L = (y1 - y0) * TS - 10;
+            const sw = this.phase >= 3 ? 1.15 : 1.0, side = player.x < px ? 1 : -1;
+            ctx.hazard({ kind: 'sweep', x: px, y: py, a0: Math.PI / 2 + side * sw, a1: Math.PI / 2 - side * sw, len: L, tell: 0.7, dur: 1.3 / fast, w: 6, col: [255, 200, 110] });
+            ctx.hazard({ kind: 'sweep', x: px, y: py, a0: Math.PI / 2 - side * sw, a1: Math.PI / 2 + side * sw, len: L, tell: 0.7 + 1.3 / fast + 0.35, dur: 1.3 / fast, w: 6, col: [255, 200, 110] });
+          } else if (this.next === 'gears' && ctx.hazard) { // gears falling through marks on the ceiling
+            const top = -(this.arena.y1 + 1) * TS + 2, n = this.phase >= 3 ? 7 : 5, { x0, x1 } = this.arena;
+            for (let k = 0; k < n; k++) {
+              const x = Math.max(x0 * TS + 10, Math.min((x1 + 1) * TS - 10, player.x + (k - (n - 1) / 2) * 26 + (this.cycle % 2 ? 13 : 0)));
+              ctx.hazard({ kind: 'drop', x, top, floor: floorBelow(world, x, top + 8), tell: 0.75 + (k % 2) * 0.35, look: 'cog', col: [255, 210, 120] });
+            }
           } else if (this.next === 'summon' && ctx.spawn) {
             for (let k = 0; k < 2; k++) ctx.spawn('cog', this.x + (k ? 20 : -20), this.y + 18);
           }
-          this.state = 'wait'; this.timer = this.phase === 3 ? 1.1 : 1.6;
-          if (this.next === 'tick') this.aim = null;
+          this.state = 'wait'; this.timer = (this.phase >= 3 ? 1.1 : 1.6) * rage;
+          if (this.next === 'tick' || this.next === 'midnight') this.aim = null;
         }
         break;
     }
     // a strike: the long hand snaps to where the ghost line pointed
     for (const h of this.hands) if (h.strike) {
       const s = h.strike; s.t += dt / 0.2;
-      const k = Math.min(1, s.t);
+      const k = Math.max(0, Math.min(1, s.t));
       h.a = wrap(s.from + (s.to - s.from) * k * k);
       if (s.t >= 1) { if (!s.done) { s.done = true; this.shake = 0.25; this._emit('slam'); } if (s.t >= 1.6) h.strike = null; }
     }

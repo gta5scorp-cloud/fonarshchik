@@ -420,11 +420,13 @@ export class UI {
       ctx.fillStyle = stun ? 'rgb(255,220,110)' : 'rgb(220,60,170)'; ctx.fillRect(x, y, f, 4);
       ctx.fillStyle = stun ? 'rgb(255,250,210)' : 'rgb(255,170,230)'; ctx.fillRect(x, y, f, 1);
       // where the next phases begin
-      for (const m of boss.id === 'serpent' ? [0.6, 0.3] : [2 / 3, 1 / 3]) { const mx = Math.round(x + w * m); ctx.fillStyle = boss.hp > boss.maxHp * m ? 'rgb(255,250,255)' : 'rgb(110,60,110)'; ctx.fillRect(mx, y - 2, 1, 8); }
+      for (const m of boss.id === 'serpent' ? [0.6, 0.3, 0.15] : [2 / 3, 1 / 3, 0.2]) { const mx = Math.round(x + w * m); ctx.fillStyle = boss.hp > boss.maxHp * m ? 'rgb(255,250,255)' : 'rgb(110,60,110)'; ctx.fillRect(mx, y - 2, 1, 8); }
       // poise: how close the boss is to breaking
       const pz = stun ? boss.stun / 2.6 : Math.min(1, (boss.poise || 0) / (boss.poiseMax || 14));
       if (pz > 0) { ctx.fillStyle = stun ? 'rgb(255,240,150)' : 'rgb(255,200,90)'; ctx.fillRect(x, y + 5, Math.round(w * pz), 1); }
       if (stun && Math.sin(t * 8) > -0.3) drawText(ctx, 'ОГЛУШЁН - БЕЙ!', cx, y - 20, { color: [255, 230, 120], outline: OUT, align: 'center' });
+      else if (boss.phase >= 4 && Math.sin(t * 5) > 0) drawText(ctx, 'ЯРОСТЬ', cx, y - 20, { color: [255, 90, 90], outline: OUT, align: 'center' });
+      if (boss.phase >= 4) { ctx.fillStyle = `rgba(255,60,60,${0.4 + 0.3 * Math.sin(t * 8)})`; ctx.fillRect(x - 2, y - 2, w + 4, 1); ctx.fillRect(x - 2, y + 5, w + 4, 1); }
     }
   }
 
@@ -503,7 +505,7 @@ export class UI {
     const tr = g.trial; if (!tr) return;
     const T = TRIALS[tr.id], y = top + 40;
     let line;
-    if (tr.kind === 'waves') line = 'ВОЛНА ' + Math.min(T.waves.length, tr.wave + 1) + ' ИЗ ' + T.waves.length + (tr.delay > 0 ? ' - ГОТОВЬСЯ!' : '');
+    if (tr.kind === 'waves') { const left = tr.foes.filter(e => e.alive).length; line = 'ВОЛНА ' + Math.min(T.waves.length, tr.wave + 1) + ' ИЗ ' + T.waves.length + (tr.delay > 0 ? ' - ГОТОВЬСЯ!' : '   ТЕНЕЙ: ' + left); }
     else { const n = tr.motes.filter(m => m.got).length, sec = Math.max(0, Math.ceil(tr.left)); line = 'ОГНИ ' + n + ' ИЗ ' + tr.motes.length + '   ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }
     const w = Math.max(textWidth(T.name), textWidth(line)) + 20;
     panel(ctx, cx - w / 2, y, w, 26, true);

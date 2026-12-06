@@ -20,7 +20,13 @@ const STATS = {
   shardling: { hp: 2, r: 3, sparks: 1 }, //   ...a splinter of it: small, fast, darting
   egg: { hp: 3, r: 4, sparks: 1 },       // the spider's egg sac: hatches two crawlers unless burnt
   wraith: { hp: 5, r: 5, sparks: 5 },    // Призрак: fades away and strikes from beside the flame
+  brute: { hp: 12, r: 6, sparks: 7 },    // Громила: charges along the floor; dazed when it hits a wall
+  mortar: { hp: 7, r: 5, sparks: 5 },    // Мортира: lobs three burning globs that set the floor alight
+  leech: { hp: 3, r: 3, sparks: 2 },     // Пиявка: latches onto the flame, slows it, drains it
+  warden: { hp: 8, r: 5, sparks: 7 },    // Заклинатель: wards the shadows round it, blinks away
+  mine: { hp: 1, r: 4, sparks: 1 },      // Мина: arms when the flame comes near and bursts
 };
+export const GROUNDED = new Set(['crawler', 'spitter', 'guard', 'brute', 'mortar']);
 
 export function makeEnemy(kind, x, y) {
   const s = STATS[kind];
@@ -28,6 +34,8 @@ export function makeEnemy(kind, x, y) {
   if (kind === 'guard') { e.face = 1; e.guard = true; e.turn = 0; e.regrow = 0; }
   if (kind === 'wraith') { e.phase = 'show'; e.pt = 1.5 + Math.random(); e.alpha = 1; }
   if (kind === 'shardling') { e.cd = 0.6 + Math.random() * 0.6; }
+  if (kind === 'brute' || kind === 'mortar') { e.face = 1; }
+  if (kind === 'warden') { e.cd = 2 + Math.random() * 2; e.blinkCd = 0; e.orbCd = 1.5; }
   if (kind === 'crawler') {
     const [tx, ty] = tileOf(x, y);
     e.tile = [tx, ty]; e.prev = [tx, ty]; e.n = [0, -1]; e.d = [1, 0]; e.prog = 0;
@@ -46,6 +54,8 @@ export function updateEnemy(e, dt, ctx) {
   const { player, world, combat } = ctx;
   e.t += dt; e.flash = Math.max(0, e.flash - dt);
   if (e.frozen) return;
+  if (e.daze > 0) e.daze -= dt;
+  if (e.wardMax && e.ward < e.wardMax) { e.wardT = (e.wardT || 0) + dt; if (e.wardT > 4) { e.ward++; e.wardT = 0; } } // a warded elite's ward grows back
   // staggered (rammed, blasted): thrown back, no thoughts for a moment
   if (e.stagger > 0) {
     e.stagger -= dt; e.tell = 0; e.wind = 0; e.charge = 0; e.dive = 0; e.lunge = 0; e.bash = 0;
@@ -309,6 +319,123 @@ const NEW = {
     }
   },
 };
+
+// walk along the floor: only where there is floor ahead and no wall
+function walk(e, world, vx, dt) {
+  const nx = e.x + vx * dt, ahead = nx + Math.sign(vx) * (e.r + 1);
+  if (solidAt(world, ahead, e.y)) return 'wall';
+  if (!solidAt(world, ahead, e.y + e.r + 3)) return 'edge';
+  e.x = nx; return 'ok';
+}
+
+Object.assign(NEW, {
+  // a hulking shadow: lumbers toward the flame; paws the floor (a tell), then charges along it.
+  // A wall stops it dead and leaves it dazed (it takes double harm); an edge only stops it.
+  brute(e, dt, ctx) {
+    const { player, world } = ctx, dx = player.x - e.x, dy = player.y - e.y;
+    if (e.daze > 0) { e.charge = 0; return; }
+    if (e.charge > 0) {
+      e.charge -= dt;
+      const r = walk(e, world, e.face * 175, dt);
+      if (r === 'wall') { e.charge = 0; e.daze = 1.8; e.cd = 2; ev(ctx, 'bruteWall', e); }
+      else if (r === 'edge' || e.charge <= 0) { e.charge = 0; e.cd = 1.4; }
+      if (Math.hypot(dx, dy) < e.r + 4) player.hurt(1);
+      return;
+    }
+    if (e.tell > 0) { e.tell -= dt; if (e.tell <= 0) { e.charge = 1.4; ev(ctx, 'bruteGo', e); } return; }
+    e.cd -= dt;
+    if (Math.abs(dy) < 20 && Math.abs(dx) < 120 && !player.dead) {
+      e.face = dx > 0 ? 1 : -1;
+      if (e.cd <= 0 && lineOfSight(world, e.x, e.y - 2, player.x, player.y)) { e.tell = 0.65; ev(ctx, 'bruteTell', e); return; }
+      walk(e, world, e.face * 14, dt);
+    } else walk(e, world, Math.sin(e.t * 0.4) * 8, dt);
+    e.x += e.kx * dt * 2; e.kx = e.ky = 0;
+    contact(e, player);
+  },
+  // a squat shadow with a mouth to the sky: it swells (a tell), then coughs three burning globs
+  // that land round the flame and leave fire on the floor for a moment
+  mortar(e, dt, ctx) {
+    const { player, world, combat } = ctx, dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy);
+    e.face = dx > 0 ? 1 : -1;
+    if (e.tell > 0) {
+      e.tell -= dt;
+      if (e.tell <= 0) {
+        for (const o of [-26, 0, 26]) {
+          const tx = player.x + o + (Math.random() - 0.5) * 8, T = 1.0 + Math.abs(o) / 200, vx = (tx - e.x) / T, vy = (player.y + 4 - (e.y - 6)) / T - 0.5 * 160 * T;
+          combat.spawnHostile(e.x, e.y - 6, vx, vy, true);
+          const s = combat.shots[combat.shots.length - 1]; s.ember = true;
+          s.onLand = (q) => {
+            const tx2 = Math.floor(q.x / TS), ty2 = -Math.floor(q.y / TS) - 1;
+            if (isSolid(world.get(tx2, ty2)) && !isSolid(world.get(tx2, ty2 + 1)) && ctx.hazard) ctx.hazard({ kind: 'fire', x: q.x, y: -(ty2 + 1) * TS, w: 16, life: 2.4 });
+          };
+        }
+        e.cd = 3.2; e.shot = 0.3; ev(ctx, 'mortar', e);
+      }
+    } else {
+      e.cd -= dt;
+      if (e.cd <= 0 && d < 150 && d > 24 && !player.dead) e.tell = 0.8;
+    }
+    e.shot = Math.max(0, (e.shot || 0) - dt);
+    contact(e, player);
+  },
+  // a pale sucking worm: drifts after the flame; touching it, it clings on - the flame slows and
+  // loses a pip now and then until a dash (or the sparks) tear it away
+  leech(e, dt, ctx) {
+    const { player, world } = ctx, dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    if (e.latched) {
+      if (player.dashing || player.dead) { e.latched = false; e.stagger = 0.9; e.kx = -player.dx * 160; e.ky = -player.dy * 160; e.hp -= 1; ev(ctx, 'unlatch', e); return; }
+      e.x = player.x + Math.cos(e.t * 3) * 3; e.y = player.y - 3 + Math.sin(e.t * 4) * 2;
+      const k = Math.pow(0.12, dt); player.vx *= k; player.vy *= k;
+      e.drain = (e.drain || 0) + dt;
+      if (e.drain > 2.4) { e.drain = 0; player.hurt(1); }
+      return;
+    }
+    e.cd -= dt;
+    const sp = d < 110 && !player.dead ? 62 : 0, wig = Math.sin(e.t * 9) * 18;
+    drift(e, world, dt, dx / d * sp - dy / d * wig * 0.3, dy / d * sp + dx / d * wig * 0.3, 3);
+    if (d < 7 && e.cd <= 0 && !player.dashing && !player.dead) { e.latched = true; e.drain = 0; e.cd = 1.5; ev(ctx, 'latch', e); }
+  },
+  // a robed shadow with a lantern of cold light: keeps its distance, binds wards on the shadows
+  // round it (threads of light show who), throws a slow seeking orb, and blinks away if crowded
+  warden(e, dt, ctx) {
+    const { player, world, combat } = ctx, dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    e.cd -= dt; e.blinkCd -= dt; e.orbCd -= dt;
+    if (d < 34 && e.blinkCd <= 0 && !player.dead) { // too close: away to another spot near home
+      for (let k = 0; k < 12; k++) {
+        const a = Math.random() * 6.28, r = 40 + Math.random() * 40, x = e.hx + Math.cos(a) * r, y = e.hy + Math.sin(a) * r * 0.6;
+        if (!solidAt(world, x, y) && !solidAt(world, x + 5, y) && !solidAt(world, x - 5, y) && Math.hypot(x - player.x, y - player.y) > 50) { ev(ctx, 'blink', e); e.x = x; e.y = y; e.vx = e.vy = 0; e.blinkCd = 3; ev(ctx, 'blink', e); break; }
+      }
+    }
+    if (e.tell > 0) {
+      e.tell -= dt;
+      if (e.tell <= 0) { for (const o of e.bind || []) if (o.alive) { o.ward = Math.max(o.ward || 0, 2); } ev(ctx, 'ward', e); e.bind = null; e.cd = 5; }
+    } else if (e.cd <= 0 && ctx.foes) {
+      e.bind = ctx.foes.filter(o => o !== e && o.alive && !o.prop && o.kind !== 'warden' && !(o.ward > 0) && Math.hypot(o.x - e.x, o.y - e.y) < 100).slice(0, 3);
+      if (e.bind.length) e.tell = 0.8; else e.cd = 1;
+    }
+    if (e.orbCd <= 0 && d < 140 && !player.dead && lineOfSight(world, e.x, e.y, player.x, player.y)) {
+      combat.spawnHostile(e.x, e.y, dx / d * 45, dy / d * 45, false);
+      e.orb = combat.shots[combat.shots.length - 1]; e.orb.orb = true; e.orbT = 2.2; e.orbCd = 3.4;
+    }
+    if (e.orb && e.orbT > 0) { // the orb seeks, gently
+      e.orbT -= dt;
+      const o = e.orb, ox = player.x - o.x, oy = player.y - o.y, od = Math.hypot(ox, oy) || 1;
+      if (!combat.shots.includes(o) || !o.hostile) e.orb = null;
+      else { o.vx += (ox / od * 60 - o.vx) * Math.min(1, dt * 1.6); o.vy += (oy / od * 60 - o.vy) * Math.min(1, dt * 1.6); }
+    }
+    const keep = d < 60 ? -30 : d > 100 ? 18 : 0;
+    drift(e, world, dt, dx / d * keep + Math.sin(e.t * 0.9) * 10, dy / d * keep + Math.cos(e.t * 1.3) * 8 + (e.hy - e.y) * 0.5, 2);
+    contact(e, player);
+  },
+  // a floating spiked seed of shadow: bobs in place; when the flame comes near it arms (blinks,
+  // ticks) and bursts. A spark sets it off early - and its burst hurts shadows too
+  mine(e, dt, ctx) {
+    const { player } = ctx, d = Math.hypot(player.x - e.x, player.y - e.y);
+    e.y = e.hy + Math.sin(e.t * 2 + e.hx) * 2;
+    if (e.armed > 0) { e.armed -= dt; if (e.armed <= 0) { e.hp = 0; e.alive = false; e.burst = true; } return; }
+    if (d < 34 && !player.dead) { e.armed = 0.9; ev(ctx, 'arm', e); }
+  },
+});
 
 export function rayLen(world, x, y, a, max) {
   for (let d = 6; d < max; d += 3) if (solidAt(world, x + Math.cos(a) * d, y + Math.sin(a) * d)) return d;
