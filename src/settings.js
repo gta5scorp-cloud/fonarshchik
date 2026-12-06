@@ -1,6 +1,6 @@
 // Player settings, kept in localStorage apart from the save (they survive a new game).
 const KEY = 'fonar.settings';
-export const DEFAULTS = { music: 7, sfx: 8, bright: 0, shake: true, flashes: true, left: false, big: false, stick: 2, nums: true };
+export const DEFAULTS = { music: 7, sfx: 8, bright: 0, shake: true, flashes: true, left: false, big: false, stick: 2, nums: true, hints: true };
 // the rows of the settings screen: label, key, kind (range: 0..max, or toggle with two labels)
 export const ROWS = [
   { key: 'music', label: 'МУЗЫКА', max: 10 },
@@ -12,6 +12,7 @@ export const ROWS = [
   { key: 'big', label: 'РАЗМЕР КНОПОК', on: 'КРУПНЫЕ', off: 'ОБЫЧНЫЕ' },
   { key: 'stick', label: 'ХОД ДЖОЙСТИКА', max: 4 },
   { key: 'nums', label: 'ЦИФРЫ УРОНА', on: 'ВКЛ', off: 'ВЫКЛ' },
+  { key: 'hints', label: 'ПОДСКАЗКИ', on: 'ВКЛ', off: 'ВЫКЛ' },
 ];
 
 export function loadSettings(storage = globalThis.localStorage) {

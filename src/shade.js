@@ -1,4 +1,4 @@
-// Тень смотрителя: Ignat's grief, grown into a shadow as tall as the lantern house. It hovers by the
+// Тень смотрителя: Elias's grief, grown into a shadow as tall as the lantern house. It hovers by the
 // dead lens at the top of the Lighthouse; only its heart (a cold ember in its chest) can be hurt.
 // Every attack has a tell:
 //   beam   - its hands lift and a ghost line shows; then a beam of black light sweeps across the sky;

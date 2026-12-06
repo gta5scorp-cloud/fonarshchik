@@ -15,6 +15,7 @@ import { fightUpdate, armBoss, addPoise, breakCombo, NOVA_R, NOVA_DMG, POISE, SL
 import { lineOfSight } from './combat.js';
 import { LINES, SHOP } from './dialogue.js';
 import { RESIDENTS, MEMORIES, ECHOES, memoryOf } from './story.js';
+import { gateOpen, portalOf, portalCenter, startTrial, trialUpdate, endTrial, openTrialGates, trialDone, altarCenter, questCheck, questAsk, LETTER, MERCHANTS, hintTick, TRIALS } from './quest.js';
 
 const TS = 8, TOUCH = 10, ACTIVE = 380, BURN_TIME = 0.32, SPREAD = 0.07;
 export const EMBER_RATE = 0.8; // shots/s added by each ember of power
@@ -41,6 +42,7 @@ export class Game {
     const d = saveData;
     this.ng = d ? (d.ng || 0) : (opts.ng || 0); // New Game+: shadows grow stronger each round
     this.combo = 0; this.comboT = 0; this.wisp = null; this.wispT = 45; this.dashBuf = null;
+    this.trial = null; this.idle = 0; this.shopAt = 'hub'; this.atPortal = null; this.atAltar = null; this.atMerchant = null;
     this.player = new Player(0, 0);
     if (!d && opts.keep) for (const a of opts.keep) { this.player.abilities.add(a); this.bought.add(a); }
     this.player.onBreak = (x, y) => { this.broken.add(key(x, y)); this.events.push({ type: 'break', x, y }); };
@@ -66,7 +68,7 @@ export class Game {
     this.serpent = make('serpent', SerpentBoss, d && d.serpent);
     this.shade = make('shade', ShadeBoss, d && d.shade);
     if (this.shade) { const l = this._great('lens'); if (l) this.shade.floorY = -(l.y - 2) * TS; }
-    // Vera, asleep inside a crystal in the heart of the mountain
+    // Lira, asleep inside a crystal in the heart of the mountain
     const hr = this.world.byId['cr-heart'];
     if (hr) { const vx = hr.anchor.x - 7; this.vera = { x: vx, y: this.world.floorBelow(vx, hr.anchor.y, hr.y0 + 1) }; }
     this._spawnEnemies();
@@ -173,6 +175,11 @@ export class Game {
     for (const s of d.echoes || []) this.echoes.add(s);
     this.knownClock = this.bought.has('map-clock');
     if (this.seen.has('unsealed')) this._unseal(true);
+    // saves from before the trials: a district whose guardian already fell counts its trial as passed
+    const GUARD = { catacombs: 'boss', roofs: 'raven', clock: 'keeper', crystal: 'serpent', lighthouse: 'shade' };
+    for (const [z, k] of Object.entries(GUARD)) if (d[k]) this.seen.add('trial-' + z);
+    if (this.woke.has('lev') && !this.seen.has('letter')) this.seen.add('letter');
+    for (const id of Object.keys(TRIALS)) if (trialDone(this, id)) openTrialGates(this, id);
     this.prologue = d.prologue !== false; // older saves never saw it and should not
     this.bundle = d.bundle || null;
     if (d.boss) { const a = this._great('arena'); a.locked = false; a.lit = true; }
@@ -185,7 +192,13 @@ export class Game {
 
   _great(id) { return this.world.lanterns.find(l => l.great && l.id === id); }
   _placeAt(id) {
-    const l = this._great(id), c = center(l);
+    if (id.startsWith('p:')) { // beside a Star Gate
+      const pt = portalOf(this, id.slice(2)), c = portalCenter(pt);
+      this.player.x = c.x + 14; this.player.y = c.y + 12; this.player.vx = this.player.vy = 0;
+      if (isSolid(this.world.get(...tileOf(this.player.x, this.player.y)))) this.player.x = c.x - 14;
+      this.atGreat = null; return;
+    }
+    const l = this._great(id) || this._great('square'), c = center(l);
     this.player.x = c.x + 12; this.player.y = c.y; this.player.vx = this.player.vy = 0;
     if (isSolid(this.world.get(...tileOf(this.player.x, this.player.y)))) this.player.x = c.x - 12;
     this.atGreat = id;
@@ -193,6 +206,7 @@ export class Game {
 
   // shadows at their places; about one in eight burns with fury (more in New Game+); urns back on the floors
   _spawnEnemies() {
+    if (this.trial) endTrial(this, false);
     const pct = Math.min(60, 12 + 18 * this.ng), hpK = 1 + 0.5 * this.ng;
     this.enemies = this.world.spawns.filter(s => s.kind !== 'boss').map((s, i) => {
       const e = makeEnemy(s.kind, s.x * TS + 4, -(s.y + 1) * TS + 4);
@@ -234,7 +248,7 @@ export class Game {
       const o = this.wisp; o.t += dt;
       const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy) || 1;
       if (d < 9) {
-        const gift = 20 + 5 * this.ng; p.sparks += gift; this.stats.wisps = (this.stats.wisps || 0) + 1;
+        const gift = 12 + 4 * this.ng; p.sparks += gift; this.stats.wisps = (this.stats.wisps || 0) + 1;
         this.events.push({ type: 'wisp', x: o.x, y: o.y, gift }); this.wisp = null; return;
       }
       let ax = dx / d, ay = dy / d;
@@ -272,12 +286,12 @@ export class Game {
   }
   save() { this.store.save(JSON.stringify(this.serialize())); this.events.push({ type: 'saved' }); }
 
-  say(k, lines = LINES[k], who = null) { this.dialogue = { key: k, lines, i: 0, who }; this.events.push({ type: 'dialogue', key: k }); }
+  say(k, lines = LINES[k], who = null) { this.dialogue = { key: k, lines, i: 0, who, elias: this.seen.has('letterGiven') }; this.events.push({ type: 'dialogue', key: k }); }
 
   get sleepers() { return this.world.sleepers; }
   hubLife() { return this.woke.size / RESIDENTS.length; }
   marksFinds() { return this.woke.has('mila'); }
-  // residents asleep where the map may show them: in visited rooms, or all of them once Mila is home
+  // residents asleep where the map may show them: in visited rooms, or all of them once Tessa is home
   sleepersShown() { return this.sleepers.filter(s => !this.woke.has(s.id) && (this.visited.has(s.room) || this.woke.has('mila'))); }
   _wake(s) {
     const R = RESIDENTS.find(r => r.id === s.id), p = this.player;
@@ -285,7 +299,8 @@ export class Game {
     const gift = s.id === 'akim' ? 30 : 10;
     p.sparks += gift;
     this.events.push({ type: 'wake', id: s.id, x: s.x * TS + 4, y: -(s.y + 1) * TS - 2, gift });
-    this.say('wake:' + s.id, R.lines, R.name);
+    this.say('wake:' + s.id, [...R.lines, ...questAsk(this, s.id)], R.name);
+    questCheck(this);
     this.save();
   }
   // the first time a Great lantern burns its memory of the Lighthouse waits to be shown
@@ -295,12 +310,13 @@ export class Game {
   }
   advanceDialogue() { if (!this.dialogue) return; if (++this.dialogue.i >= this.dialogue.lines.length) this.dialogue = null; }
 
-  // Тихон's gift: from one burning Great lantern to another
+  // Каспар's gift: from one burning Great lantern to another
   canTravel() { return !!this.atGreat && this.woke.has('tikhon') && this.travelSpots().length > 1; }
   travelSpots() { return this.world.lanterns.filter(l => l.great && l.lit && !l.locked).map(l => ({ id: l.id, name: this.world.roomAt(l.x, l.y).name })); }
   travel(id) {
     if (!this.travelSpots().some(s => s.id === id)) return false;
     for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); b.stun = 0; b.trans = 0; b.lastPhase = 0; } // a fight left behind starts over
+    if (this.trial) endTrial(this, false);
     this.hazards = []; this.combat.shots.length = 0;
     this._placeAt(id); this.lastGreat = id;
     this.player.hp = this.player.maxHp;
@@ -309,6 +325,24 @@ export class Game {
     this.save();
     return true;
   }
+
+  // a Star Gate carries the flame to another district's gate (the only way between districts)
+  portalTo(z) {
+    if (!gateOpen(this, z) || !portalOf(this, z) || this.trial) return false;
+    const from = this.room ? this.room.zone : 'hub';
+    for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); b.stun = 0; b.trans = 0; b.lastPhase = 0; }
+    this.hazards = []; this.combat.shots.length = 0; this.wisp = null;
+    this.lastGreat = 'p:' + z; this._placeAt(this.lastGreat);
+    this.player.hp = this.player.maxHp; this.player.phoenix = this.player.abilities.has('phoenix');
+    this._spawnEnemies();
+    this.room = this.world.roomAt(...tileOf(this.player.x, this.player.y)) || this.room;
+    this.seen.add('gate-' + z);
+    this.events.push({ type: 'portal', zone: z, from });
+    this.save();
+    return true;
+  }
+  beginTrial() { return !!this.atAltar && startTrial(this, this.atAltar); }
+  openShop(id) { this.shopAt = id; this.events.push({ type: 'shop', at: id }); }
 
   rest(id) {
     this.player.hp = this.player.maxHp; this.player.phoenix = this.player.abilities.has('phoenix');
@@ -319,8 +353,12 @@ export class Game {
   }
 
   buy(id) {
-    const item = SHOP.find(s => s.id === id), p = this.player;
+    const item = SHOP.find(s => s.id === id && s.at === this.shopAt) || SHOP.find(s => s.id === id), p = this.player;
     if (!item || this.bought.has(id) || p.sparks < item.price || (item.need && !p.abilities.has(item.need))) return false;
+    if (item.use) { // a remedy, bought again and again
+      if (p.hp >= p.maxHp) return false;
+      p.sparks -= item.price; p.hp = p.maxHp; this.events.push({ type: 'buy', id }); this.save(); return true;
+    }
     p.sparks -= item.price; this.bought.add(id);
     if (id === 'map') this.knownMap = true;
     if (id === 'map-roofs') this.knownRoofs = true;
@@ -429,14 +467,14 @@ export class Game {
     const a = p.amp * Math.sin(this.time * p.sp + p.ph);
     return { a, x: p.x + Math.sin(a) * p.len, y: p.y + Math.cos(a) * p.len };
   }
-  // Vera's echoes the ghost light shows (not yet heard)
+  // Lira's echoes the ghost light shows (not yet heard)
   echoesShown() { return this.player.abilities.has('ghost') ? this.world.echoes.filter(e => !this.echoes.has(e.id)) : []; }
   _hearEcho(e) {
     const E = ECHOES.find(x => x.id === e.id);
     this.echoes.add(e.id);
     this.events.push({ type: 'echo', x: e.x * TS + 4, y: -(e.y + 1) * TS - 2 });
     const all = ECHOES.every(x => this.echoes.has(x.id));
-    this.say('echo:' + e.id, all ? [...E.lines, ...LINES.echoesAll] : E.lines, 'ЭХО ВЕРЫ');
+    this.say('echo:' + e.id, all ? [...E.lines, ...LINES.echoesAll] : E.lines, 'ЭХО ЛИРЫ');
     if (all) this._memory('vera');
     this.save();
   }
@@ -447,6 +485,7 @@ export class Game {
     const p = this.player;
     this.bundle = p.sparks > 0 ? { x: p.x, y: p.y, amount: p.sparks } : null;
     p.sparks = 0; p.hp = p.maxHp; p.inv = 1.5; this.stats.deaths++;
+    if (this.trial) endTrial(this, false);
     this.events.push({ type: 'death', x: p.x, y: p.y });
     this.combat.shots.length = 0; this.heat = 0; this.trail = []; this.slowT = 0; this.hazards = []; this.wisp = null; this.dashBuf = null; breakCombo(this);
     for (const b of this.bosses) if (b.active || b.doors.length) { b.reset(); b._setDoors(this.world, false); b.stun = 0; b.poise = 0; b.trans = 0; b.lastPhase = 0; } // the arena resets
@@ -502,6 +541,7 @@ export class Game {
     this._deaths();
     this._burn(dt);
     this._wispUpdate(dt);
+    trialUpdate(this, dt);
 
     // lanterns
     let nearGreat = null;
@@ -514,7 +554,7 @@ export class Game {
         if (!l.lit) { l.lit = true; this.events.push({ type: 'light', great: true, x: l.x, y: l.y }); this._memory(l.id); }
         if (this.atGreat !== l.id) this.rest(l.id);
       } else if (!l.lit) {
-        l.lit = true; p.sparks += 2;
+        l.lit = true; p.sparks += 1;
         this.events.push({ type: 'light', x: l.x, y: l.y, color: l.color });
         this._districtCheck(l);
       }
@@ -525,9 +565,9 @@ export class Game {
       const b = this.pendulum(pd);
       if (Math.hypot(b.x - p.x, b.y - p.y) < 9) { p.hurt(1); break; }
     }
-    // Vera in her crystal
+    // Lira in her crystal
     if (this.vera && !this.ended && !this.seen.has('veraFound') && Math.hypot(this.vera.x * TS + 4 - p.x, -this.vera.y * TS - 14 - p.y) < 26) { this.seen.add('veraFound'); this.say('veraFound'); this.save(); }
-    // Vera's echoes
+    // Lira's echoes
     for (const e of this.echoesShown()) if (Math.hypot(e.x * TS + 4 - p.x, -(e.y + 1) * TS - 2 - p.y) < 16) { this._hearEcho(e); break; }
     // the sealed door melts when the pink flame comes near
     if (!this.seen.has('unsealed') && p.abilities.has('pink') && this.sealGate && this.sealGate.tiles.some(([x, y]) => Math.hypot(x * TS + 4 - p.x, -(y + 1) * TS + 4 - p.y) < 30)) this._unseal(false);
@@ -541,6 +581,7 @@ export class Game {
         this.collected.add(it.id); this.events.push({ type: 'item', kind: it.kind, x: c.x, y: c.y });
         if (it.kind === 'shard') this._gainShard();
         if (it.kind === 'ember') { this._powerUp(); this.say('ember'); }
+        questCheck(this);
         this.save();
       }
     }
@@ -552,18 +593,28 @@ export class Game {
     const n = w.npcs[0], nc = center(n), nearNpc = Math.hypot(nc.x - p.x, nc.y - p.y) < 14;
     if (nearNpc && !this.atNpc) {
       if (!this.met) { this.met = true; this.say('intro'); this.save(); }
+      else if (this.seen.has('letter') && !this.seen.has('letterGiven')) { this.say('letterTwist', LETTER.twist); this.seen.add('letterGiven'); this._gainShard(); this.events.push({ type: 'twist' }); this.save(); }
+      else if (trialDone(this, 'catacombs') && !this.seen.has('talkTrial')) { this.seen.add('talkTrial'); this.say('lamplighterTrial'); this.save(); }
       else if (p.abilities.has('dash') && !this.seen.has('talkRoofs')) { this.seen.add('talkRoofs'); this.say('lamplighterRoofs'); this.save(); }
       else if (p.abilities.has('pink') && !this.seen.has('talkPink')) { this.seen.add('talkPink'); this.say('lamplighterPink'); this.save(); }
       else if (p.abilities.has('ghost') && !this.seen.has('talkGhost')) { this.seen.add('talkGhost'); this.say('lamplighterGhost'); this.save(); }
       else if (p.abilities.has('bubble') && !this.seen.has('talkBubble')) { this.seen.add('talkBubble'); this.say('lamplighterBubble'); this.save(); }
-      else if (this.ended && !this.seen.has('talkEnd')) { this.seen.add('talkEnd'); this.say('lamplighterEnd'); this.save(); }
-      else this.events.push({ type: 'shop' });
+      else if (this.ended && !this.seen.has('talkEnd')) { this.seen.add('talkEnd'); this.say('lamplighterEnd'); this.seen.add('letterGiven'); this.save(); }
+      else this.openShop('hub');
     }
     this.atNpc = nearNpc;
+    // the Star Gate, a trial altar, a merchant's stall nearby: a button offers them
+    const near = (c, r) => Math.hypot(c.x - p.x, c.y - p.y) < r;
+    this.atPortal = (w.portals.find(pt => near(portalCenter(pt), 22)) || {}).zone || null;
+    this.atAltar = this.trial ? null : w.trials.find(a => !trialDone(this, a.id) && near(altarCenter(a), 18)) || null;
+    const m = w.merchants.find(m => near(center({ x: m.x, y: m.y + 1 }), 18));
+    this.atMerchant = m ? m.id : null;
+    if (m && !this.seen.has('met-' + m.id)) { this.seen.add('met-' + m.id); this.say('merchant:' + m.id, MERCHANTS[m.id].hello, MERCHANTS[m.id].who); this.save(); }
+    if (this.atAltar && !this.seen.has('altarHint')) { this.seen.add('altarHint'); this.say('altarHint'); }
     // hints, the sealed rooftops door
     const [tx, ty] = tileOf(p.x, p.y);
-    const near = (t) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => w.get(tx + dx, ty + dy) === t);
-    if (!this.seen.has('plank') && !p.abilities.has('dash') && near(TILE.PLANK)) { this.seen.add('plank'); this.say('plank'); }
+    const nearT = (t) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => w.get(tx + dx, ty + dy) === t);
+    if (!this.seen.has('plank') && !p.abilities.has('dash') && nearT(TILE.PLANK)) { this.seen.add('plank'); this.say('plank'); }
     if (!this.seen.has('water') && p.inWater && !p.abilities.has('bubble')) { this.seen.add('water'); this.say('water'); }
     if (!p.abilities.has('pink')) {
       const nearAny = (t) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (w.get(tx + dx, ty + dy) === t && !this._doorTile(tx + dx, ty + dy)) return true; return false; };
@@ -578,9 +629,7 @@ export class Game {
     if (r) {
       if (!this.visited.has(r.id)) { this.visited.add(r.id); this.events.push({ type: 'room', id: r.id }); }
       if (!this.room || this.room.zone !== r.zone) this.events.push({ type: 'zone', zone: r.zone });
-      if (r.id === 'roofs-gate' && this.room !== r && !this.seen.has('rooftopsSign')) { this.seen.add('rooftopsSign'); this.say('rooftopsSign'); }
       if (r.zone === 'roofs' && !this.seen.has('roofsIntro')) { this.seen.add('roofsIntro'); this.say('roofsIntro'); }
-      if (r.id === 'roof-clock' && this.room !== r && !this.seen.has('clockSign') && !this.seen.has('unsealed')) { this.seen.add('clockSign'); this.say('clockSign'); }
       if (r.zone === 'clock' && !this.seen.has('clockIntro')) { this.seen.add('clockIntro'); this.say('clockIntro'); }
       if (r.zone === 'crystal' && !this.seen.has('crystalIntro')) { this.seen.add('crystalIntro'); this.say('crystalIntro'); }
       if (r.zone === 'lighthouse' && !this.seen.has('lighthouseIntro')) { this.seen.add('lighthouseIntro'); this.say('lighthouseIntro'); }
@@ -588,5 +637,6 @@ export class Game {
       this.room = r;
     }
     if (p.dead) this._die();
+    hintTick(this, dt);
   }
 }

@@ -1,8 +1,9 @@
 // Screens and HUD drawn in pixel style on the low-res buffer: title, HUD, map, dialogue, shop, pause.
 import { drawText, textWidth } from './font.js';
 import { ZONE_NAMES } from './map.js';
-import { SHOP, TIPS } from './dialogue.js';
-import { pipSprite, drawLamplighter, drawResident, drawVeraEcho } from './actors-art.js';
+import { TIPS, shopOf } from './dialogue.js';
+import { MERCHANTS, gateList, TRIALS, hintShown, questLog, HINT_AFTER, HINT_SHOW } from './quest.js';
+import { pipSprite, drawLamplighter, drawResident, drawLiraEcho } from './actors-art.js';
 import { drawFirefly } from './sprites.js';
 import { TROPHIES } from './trophies.js';
 import { comboMult, COMBO_T } from './fight.js';
@@ -17,9 +18,10 @@ function portrait(ctx, who, x, y, t) {
   ctx.save(); ctx.beginPath(); ctx.rect(x + 1, y + 1, 22, 24); ctx.clip();
   ctx.fillStyle = 'rgb(30,14,44)'; ctx.fillRect(x + 1, y + 1, 22, 24);
   const R = RES_BY_NAME[who];
-  if (who === 'ФОНАРЩИК ФОМА') drawLamplighter(ctx, { x: 0, y: 0 }, { x: -2 - (x + 6), y: -18 - (y + 5) }, t, true);
-  else if (who === 'ЭХО ВЕРЫ') drawVeraEcho(ctx, x + 12, y + 24, t);
-  else if (R) { ctx.save(); ctx.translate(x + 12, y + 24); ctx.scale(2, 2); drawResident(ctx, R, 0, 0, t, false); ctx.restore(); }
+  const M = Object.values(MERCHANTS).find(m => m.who === who);
+  if (who === 'ФОНАРЩИК ОРИН' || who === 'СМОТРИТЕЛЬ ЭЛИАС') drawLamplighter(ctx, { x: 0, y: 0 }, { x: -2 - (x + 6), y: -18 - (y + 5) }, t, true);
+  else if (who === 'ЭХО ЛИРЫ') drawLiraEcho(ctx, x + 12, y + 24, t);
+  else if (R || M) { const P = R || M; ctx.save(); ctx.translate(x + 12, y + 24); ctx.scale(2, 2); drawResident(ctx, P, 0, 0, t, false); ctx.restore(); }
   else { ctx.save(); ctx.translate(x + 12, y + 13); ctx.scale(2, 2); drawFirefly(ctx, 0, 0, t); ctx.restore(); }
   ctx.restore();
 }
@@ -30,7 +32,7 @@ const DIM = [190, 170, 230];
 const OUT = [20, 8, 34];
 const RED = [[255, 170, 170], [230, 70, 90]];
 const BTN = 15;
-const SPEAKER = { intro: 'ФОНАРЩИК ФОМА', lamplighterRoofs: 'ФОНАРЩИК ФОМА', lamplighterPink: 'ФОНАРЩИК ФОМА', dashGot: 'ГОЛОС ФОНАРЯ', pinkGot: 'ГОЛОС ФОНАРЯ', ghostGot: 'ГОЛОС ФОНАРЯ', lamplighterGhost: 'ФОНАРЩИК ФОМА', clockIntro: 'ГОЛОС ФОНАРЯ', bubbleGot: 'ГОЛОС ФОНАРЯ', crystalIntro: 'ГОЛОС ФОНАРЯ', lighthouseIntro: 'ГОЛОС ФОНАРЯ', lakeHint: 'ГОЛОС ФОНАРЯ', veraFound: 'ГОЛОС ФОНАРЯ', lamplighterBubble: 'ФОНАРЩИК ФОМА', lamplighterEnd: 'ФОНАРЩИК ФОМА' };
+const SPEAKER = { intro: 'ФОНАРЩИК ОРИН', lamplighterRoofs: 'ФОНАРЩИК ОРИН', lamplighterPink: 'ФОНАРЩИК ОРИН', dashGot: 'ГОЛОС ФОНАРЯ', pinkGot: 'ГОЛОС ФОНАРЯ', ghostGot: 'ГОЛОС ФОНАРЯ', lamplighterGhost: 'ФОНАРЩИК ОРИН', clockIntro: 'ГОЛОС ФОНАРЯ', bubbleGot: 'ГОЛОС ФОНАРЯ', crystalIntro: 'ГОЛОС ФОНАРЯ', lighthouseIntro: 'ГОЛОС ФОНАРЯ', lakeHint: 'ГОЛОС ФОНАРЯ', veraFound: 'ГОЛОС ФОНАРЯ', lamplighterBubble: 'ФОНАРЩИК ОРИН', lamplighterEnd: 'ФОНАРЩИК ОРИН', lamplighterTrial: 'ФОНАРЩИК ОРИН', letterTwist: 'ФОНАРЩИК ОРИН', altarHint: 'ГОЛОС ФОНАРЯ', trialPass: 'ГОЛОС ФОНАРЯ' };
 
 function panel(ctx, x, y, w, h, hot = false) {
   x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
@@ -156,7 +158,12 @@ export class UI {
       if (inside(b.pause)) return 'pause';
       if (inside(b.map)) return 'map';
       if (inside(R.travel)) return 'travel';
+      if (inside(R.ctx)) return this.ctxAct;
       return null;
+    }
+    if (mode === 'gates') {
+      for (const k of Object.keys(R)) if (k.startsWith('gt-') && inside(R[k])) return k;
+      return inside(R.leave) ? 'close' : null;
     }
     if (mode === 'travel') {
       for (const k of Object.keys(R)) if (k.startsWith('go-') && inside(R[k])) return k;
@@ -195,7 +202,7 @@ export class UI {
     }
     if (mode === 'dialogue') return 'advance';
     if (mode === 'shop') {
-      for (const it of SHOP) if (inside(R['buy-' + it.id])) return 'buy-' + it.id;
+      for (const k of Object.keys(R)) if (k.startsWith('buy-') && inside(R[k])) return k;
       return inside(R.leave) ? 'close' : null;
     }
     return null;
@@ -210,7 +217,15 @@ export class UI {
     const g = s.game; s.mode = mode;
     this.hud(ctx, view, t, s, g, top, bot, cx);
     if (mode === 'play') this.controls(ctx, view, t, s, g);
-    if (mode === 'play' && g.canTravel()) this.rects.travel = button(ctx, 'ПУТЬ', cx, bot - 46, 1, true);
+    if (mode === 'play') {
+      // one button for what stands beside the flame: a trial stone, a Star Gate, a stall, the lantern path
+      const c = g.atAltar ? ['ИСПЫТАНИЕ', 'trial'] : g.atPortal ? ['ВРАТА', 'gates'] : g.atMerchant ? ['ЛАВКА', 'stall'] : null;
+      if (c) { this.ctxAct = c[1]; this.rects.ctx = button(ctx, c[0], cx, bot - 46, 1, true); }
+      else if (g.canTravel()) this.rects.travel = button(ctx, 'ПУТЬ', cx, bot - 46, 1, true);
+      this.trialHud(ctx, view, t, g, top, cx);
+      if (s.settings && s.settings.hints && hintShown(g) && !g.trial) this.hintLine(ctx, view, t, g, top, cx, Math.min((g.idle - HINT_AFTER) / 0.6, (HINT_AFTER + HINT_SHOW - g.idle) / 0.6));
+    }
+    if (mode === 'gates') this.gates(ctx, view, t, g, cx);
     if (mode === 'travel') this.travel(ctx, view, t, g, cx);
     if (mode === 'paused') {
       ctx.fillStyle = 'rgba(8,3,20,0.6)'; ctx.fillRect(0, 0, view.w, view.h);
@@ -417,7 +432,8 @@ export class UI {
     if (!d) return;
     const w = Math.min(view.w - 12, 250), h = 46, x = cx - w / 2, y = bot - h - 8;
     panel(ctx, x, y, w, h, true);
-    const who = d.who || SPEAKER[d.key] || 'ГОЛОС ФОНАРЯ';
+    let who = d.who || SPEAKER[d.key] || 'ГОЛОС ФОНАРЯ';
+    if (who === 'ФОНАРЩИК ОРИН' && d.elias) who = 'СМОТРИТЕЛЬ ЭЛИАС'; // the truth is out
     portrait(ctx, who, x + 4, y - 18, t);
     { const ww = textWidth(who) + 10; panel(ctx, x + 30, y - 8, ww, 13); drawText(ctx, who, x + 35, y - 5, { color: GOLD, align: 'left' }); }
     // the page types itself out, letter by letter
@@ -437,13 +453,13 @@ export class UI {
 
   shop(ctx, view, t, s, g, cx) {
     ctx.fillStyle = 'rgba(8,3,20,0.5)'; ctx.fillRect(0, 0, view.w, view.h);
-    const RH = view.h < 460 ? 22 : 26, w = Math.min(view.w - 16, 236), h = 104 + SHOP.length * RH, x = cx - w / 2, y = Math.max(4, Math.floor(view.h * 0.5 - h / 2));
+    const LIST = shopOf(g.shopAt || 'hub'), RH = view.h < 460 ? 22 : 26, w = Math.min(view.w - 16, 236), h = 104 + LIST.length * RH, x = cx - w / 2, y = Math.max(4, Math.floor(view.h * 0.5 - h / 2));
     panel(ctx, x, y, w, h, true);
-    drawText(ctx, 'ЛАВКА ФОНАРЩИКА', cx, y + 8, { color: GOLD, align: 'center' });
+    drawText(ctx, (MERCHANTS[g.shopAt] || MERCHANTS.hub).name, cx, y + 8, { color: GOLD, align: 'center' });
     sparkIcon(ctx, cx - 14, y + 22, t);
     drawText(ctx, String(g.player.sparks), cx - 6, y + 21, { color: GOLD, align: 'left' });
-    SHOP.forEach((it, i) => {
-      const iy = y + 38 + i * RH, sold = g.bought.has(it.id), locked = it.need && !g.player.abilities.has(it.need), can = !sold && !locked && g.player.sparks >= it.price;
+    LIST.forEach((it, i) => {
+      const iy = y + 38 + i * RH, sold = !it.use && g.bought.has(it.id), locked = it.need && !g.player.abilities.has(it.need), can = !sold && !locked && g.player.sparks >= it.price;
       drawText(ctx, it.name, x + 10, iy + (it.desc ? 1 : 4), { color: sold ? [120, 110, 150] : WHITE, align: 'left' });
       if (it.desc && !sold) drawText(ctx, locked ? 'НУЖЕН РЫВОК' : it.desc, x + 10, iy + 10, { color: locked ? [150, 90, 110] : [130, 115, 160], align: 'left' });
       if (sold) drawText(ctx, 'КУПЛЕНО', x + w - 10, iy + 4, { color: [140, 220, 140], align: 'right' });
@@ -456,13 +472,57 @@ export class UI {
         this.rects['buy-' + it.id] = [bx, iy, bw, 16];
       }
     });
-    if (s.shopMsg && s.shopMsg.t < 1.5) drawText(ctx, s.shopMsg.text, cx, y + 38 + SHOP.length * RH - 4, { color: s.shopMsg.ok ? GOLD : RED, align: 'center' });
-    else { // the lamplighter's advice of the day
+    if (s.shopMsg && s.shopMsg.t < 1.5) drawText(ctx, s.shopMsg.text, cx, y + 38 + LIST.length * RH - 4, { color: s.shopMsg.ok ? GOLD : RED, align: 'center' });
+    else if (g.shopAt === 'hub') { // the lamplighter's advice of the day
       const tip = TIPS[(s.tipIdx || 0) % TIPS.length].split('\n');
-      drawText(ctx, 'СОВЕТ ФОМЫ:', cx, y + 38 + SHOP.length * RH, { color: [200, 150, 90], align: 'center' });
-      tip.forEach((l, i) => drawText(ctx, l, cx, y + 48 + SHOP.length * RH + i * 9, { color: DIM, align: 'center' }));
+      drawText(ctx, 'СОВЕТ ОРИНА:', cx, y + 38 + LIST.length * RH, { color: [200, 150, 90], align: 'center' });
+      tip.forEach((l, i) => drawText(ctx, l, cx, y + 48 + LIST.length * RH + i * 9, { color: DIM, align: 'center' }));
     }
     this.rects.leave = button(ctx, 'УЙТИ', cx, y + h - 24);
+  }
+
+  // the Star Gate: every district it can carry the flame to; dark ones say what opens them
+  gates(ctx, view, t, g, cx) {
+    ctx.fillStyle = 'rgba(8,3,20,0.6)'; ctx.fillRect(0, 0, view.w, view.h);
+    const list = gateList(g), RH = 22, w = Math.min(view.w - 16, 230), h = 66 + list.length * RH, x = cx - w / 2, y = Math.floor(view.h * 0.5 - h / 2);
+    panel(ctx, x, y, w, h, true);
+    drawText(ctx, 'ЗВЁЗДНЫЕ ВРАТА', cx, y + 8, { color: GOLD, align: 'center' });
+    drawText(ctx, 'КУДА ОТПРАВИТЬСЯ?', cx, y + 19, { color: DIM, align: 'center' });
+    const here = g.room ? g.room.zone : 'hub';
+    list.forEach((o, i) => {
+      const iy = y + 32 + i * RH;
+      if (o.zone === here) drawText(ctx, o.name + ' - ТЫ ЗДЕСЬ', cx, iy + 4, { color: [130, 120, 160], align: 'center' });
+      else if (o.open) this.rects['gt-' + o.zone] = button(ctx, o.name, cx, iy, 1, true);
+      else { drawText(ctx, o.name, cx, iy, { color: [110, 96, 140], align: 'center' }); drawText(ctx, o.why, cx, iy + 9, { color: [150, 90, 120], align: 'center' }); }
+    });
+    this.rects.leave = button(ctx, 'ОТМЕНА', cx, y + h - 22);
+  }
+
+  // a trial under way: its name and progress at the top of the screen
+  trialHud(ctx, view, t, g, top, cx) {
+    const tr = g.trial; if (!tr) return;
+    const T = TRIALS[tr.id], y = top + 40;
+    let line;
+    if (tr.kind === 'waves') line = 'ВОЛНА ' + Math.min(T.waves.length, tr.wave + 1) + ' ИЗ ' + T.waves.length + (tr.delay > 0 ? ' - ГОТОВЬСЯ!' : '');
+    else { const n = tr.motes.filter(m => m.got).length, sec = Math.max(0, Math.ceil(tr.left)); line = 'ОГНИ ' + n + ' ИЗ ' + tr.motes.length + '   ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }
+    const w = Math.max(textWidth(T.name), textWidth(line)) + 20;
+    panel(ctx, cx - w / 2, y, w, 26, true);
+    drawText(ctx, T.name, cx, y + 5, { color: [230, 180, 255], align: 'center' });
+    const hot = tr.kind === 'race' && tr.left < 10 && Math.sin(t * 10) > 0;
+    drawText(ctx, line, cx, y + 15, { color: hot ? RED : WHITE, align: 'center' });
+  }
+
+  // a gentle hint: after a while without progress, the goal fades in under the HUD for a few seconds
+  hintLine(ctx, view, t, g, top, cx, k) {
+    const gl = goal(g); if (!gl || !gl.length) return;
+    const a = Math.max(0, Math.min(1, k));
+    if (a <= 0) return;
+    const w = Math.max(...gl.map(l => textWidth(l))) + 22, y = view.h - (view.safeBot || 0) - 96;
+    ctx.globalAlpha = a * 0.92;
+    panel(ctx, cx - w / 2, y, w, 8 + gl.length * 10);
+    ctx.fillStyle = 'rgb(255,210,120)'; ctx.fillRect(Math.round(cx - w / 2) + 5, y + 5, 2, 5); ctx.fillRect(Math.round(cx - w / 2) + 5, y + 11, 2, 2); // a little "!"
+    gl.forEach((l, i) => drawText(ctx, l, cx + 3, y + 5 + i * 10, { color: i ? DIM : [255, 230, 170], align: 'center' }));
+    ctx.globalAlpha = 1;
   }
 
   // the path of the lanterns: every burning Great lantern, a tap carries the flame there
@@ -504,6 +564,12 @@ export class UI {
     drawText(ctx, 'ЦЕЛЬ', cx, y, { color: GOLD, align: 'center' }); y += 11;
     for (const l of goal(g)) { drawText(ctx, l, cx, y, { color: WHITE, align: 'center' }); y += 10; }
     y += 8;
+    const ql = questLog(g);
+    if (ql.length) {
+      drawText(ctx, 'ПОРУЧЕНИЯ', cx, y, { color: GOLD, align: 'center' }); y += 12;
+      for (const [name, prog, done] of ql) { drawText(ctx, name + ': ' + prog, cx, y, { color: done ? [140, 220, 140] : WHITE, align: 'center' }); y += 10; }
+      y += 8;
+    }
     drawText(ctx, 'ВОСПОМИНАНИЯ МАЯКА', cx, y, { color: GOLD, align: 'center' }); y += 13;
     const w = Math.min(view.w - 16, 250), x = cx - w / 2;
     MEMORIES.forEach((M, i) => {
@@ -524,9 +590,9 @@ export class UI {
       drawText(ctx, woke ? R.name : '? ? ?', xx, y, { color: woke ? [180, 230, 255] : [90, 80, 120], align: 'left' });
       if (col) y += 11;
     });
-    if (g.player.abilities.has('ghost')) { // Vera's echoes, once the ghost light shows them
+    if (g.player.abilities.has('ghost')) { // Lira's echoes, once the ghost light shows them
       y += 22;
-      drawText(ctx, 'ЭХО ВЕРЫ  ' + g.echoes.size + '/' + ECHOES.length, cx, y, { color: [120, 230, 220], align: 'center' }); y += 13;
+      drawText(ctx, 'ЭХО ЛИРЫ  ' + g.echoes.size + '/' + ECHOES.length, cx, y, { color: [120, 230, 220], align: 'center' }); y += 13;
       for (const E of ECHOES) {
         if (!g.echoes.has(E.id)) continue;
         drawText(ctx, E.lines[0].split('\n')[0], cx, y, { color: [170, 220, 240], align: 'center' }); y += 11;

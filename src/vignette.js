@@ -1,6 +1,6 @@
-// Little animated pixel scenes for the Lighthouse's memories: the keeper Ignat and his daughter Vera.
+// Little animated pixel scenes for the Lighthouse's memories: the keeper Elias and his daughter Lira.
 // kinds: stars (counting stars on the gallery), beam (the light sweeping), star (a falling star,
-// Vera walking into the fog with her lantern), fog (Ignat alone searching), dark (the Lighthouse
+// Lira walking into the fog with her lantern), fog (Elias alone searching), dark (the Lighthouse
 // goes out), spark (a spark left in the lens), prologue scenes reuse them.
 import { hash2 } from './rng.js';
 
@@ -53,12 +53,12 @@ export function drawVignette(kind, t) {
     g.restore();
   }
   if (lit) { g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = 'rgba(255,210,130,0.25)'; g.fillRect(lx - 6, base - 32, 13, 10); g.restore(); }
-  // figures on the gallery: tall Ignat, little Vera
+  // figures on the gallery: tall Elias, little Lira
   const ignat = (x, y) => { px(x, y - 7, 'rgb(20,10,34)', 2, 7); px(x - 1, y - 5, 'rgb(20,10,34)', 4, 3); px(x, y - 9, 'rgb(20,10,34)', 2, 2); };
   const vera = (x, y, lamp) => { px(x, y - 4, 'rgb(20,10,34)', 2, 4); px(x, y - 6, 'rgb(20,10,34)', 2, 2); px(x - 1, y - 6, 'rgb(20,10,34)', 1, 3); if (lamp) { const f = 0.7 + 0.3 * Math.sin(t * 8); px(x + 2, y - 3, `rgba(255,200,110,${f})`, 1, 2); g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = `rgba(255,190,100,${0.18 * f})`; g.fillRect(x - 2, y - 7, 8, 8); g.restore(); } };
   if (kind === 'stars' || kind === 'beam') { ignat(lx - 4, base - 21); vera(lx + 3, base - 21); }
   if (kind === 'dark') ignat(lx - 1, base - 21);
-  // a falling star and Vera walking down into the fog with her lantern
+  // a falling star and Lira walking down into the fog with her lantern
   if (kind === 'star') {
     const p = (t * 0.25) % 1, sx = 20 + p * 60, sy = 6 + p * 22;
     for (let i = 0; i < 12; i++) px(sx - i * 2, sy - i * 0.7, `rgba(255,240,200,${(1 - i / 12) * 0.9})`, 1, 1);
@@ -83,7 +83,7 @@ export function drawVignette(kind, t) {
     for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) { const r = Math.hypot(i, j); if (r > 6.3) continue; px(cx + i, ty + 14 + j, r > 5.3 ? 'rgb(200,150,70)' : 'rgb(236,226,200)'); }
     for (let k = 0; k < 5; k++) px(cx, ty + 14 - k, 'rgb(40,30,40)');
     for (let k = 0; k < 4; k++) px(cx - k, ty + 14, 'rgb(40,30,40)');
-    ignat(cx + 20, VH - 4); // Ignat at the tower's foot, the old clockmaker beside him
+    ignat(cx + 20, VH - 4); // Elias at the tower's foot, the old clockmaker beside him
     px(cx + 13, VH - 10, 'rgb(20,10,34)', 2, 6); px(cx + 12, VH - 12, 'rgb(20,10,34)', 4, 2); px(cx + 13, VH - 13, 'rgb(200,200,190)', 2, 1);
   }
   // the dead lens with one spark still alive in it, now and then a spark falling toward the town
@@ -122,13 +122,13 @@ export function drawVignette(kind, t) {
     g.save(); g.globalCompositeOperation = 'lighter';
     for (const [x, y] of [[10, VH - 12], [116, VH - 14], [30, 8], [96, 9]]) { const f = 0.6 + 0.4 * Math.sin(t * 2 + x); g.fillStyle = `rgba(80,160,255,${0.12 * f})`; g.fillRect(x - 8, y - 8, 17, 17); }
     g.restore();
-    if (kind === 'mountain') { // Ignat grinding the lens, Vera bringing him his supper
+    if (kind === 'mountain') { // Elias grinding the lens, Lira bringing him his supper
       ignat(54, VH - 8);
       for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) if (i * i + j * j < 38) px(66 + i, VH - 18 + j, (i + j < -3) ? 'rgb(220,250,255)' : 'rgb(120,200,240)');
       const s = Math.floor(t * 6) % 2; if (s) px(60, VH - 12, 'rgb(255,240,200)');
       const w = (t * 4) % 30; vera(100 - w, VH - 8, false); px(103 - w, VH - 11, 'rgb(160,110,60)', 3, 2);
     }
-    if (kind === 'serpent') { // the lake: a star sinking, Vera diving after it inside a bubble of light
+    if (kind === 'serpent') { // the lake: a star sinking, Lira diving after it inside a bubble of light
       for (let y = 30; y < VH - 6; y++) for (let x = 6; x < VW - 6; x++) if ((x + y) % 2 === 0) px(x, y, `rgba(30,70,140,${0.35 + (y - 30) / 80})`);
       for (let x = 6; x < VW - 6; x++) px(x, 30 + Math.round(Math.sin(x * 0.3 + t * 2)), 'rgb(120,190,240)');
       const p = (t * 0.2) % 1, sx = 66, sy = 34 + p * 30;
@@ -139,7 +139,7 @@ export function drawVignette(kind, t) {
       g.fillStyle = 'rgba(255,200,110,0.15)'; g.fillRect(43, vy - 10, 15, 15); g.restore();
       vera(50, vy, true);
     }
-    if (kind === 'crystal') { // Vera asleep inside a tall crystal, the star shard in her hands
+    if (kind === 'crystal') { // Lira asleep inside a tall crystal, the star shard in her hands
       const cx = 66, by = VH - 8;
       for (let j = 0; j < 40; j++) { const w = j < 30 ? 10 : Math.round((40 - j) * 1); for (let i = -w; i <= w; i++) px(cx + i, by - j, i < -w + 2 ? 'rgba(200,250,255,0.7)' : i > w - 2 ? 'rgba(40,90,180,0.7)' : `rgba(90,170,240,${0.28 + (i + j) % 3 * 0.04})`); }
       px(cx - 1, by - 18, 'rgb(30,20,60)', 3, 10); px(cx - 1, by - 21, 'rgb(30,20,60)', 3, 3); px(cx - 2, by - 20, 'rgb(30,20,60)', 1, 4);

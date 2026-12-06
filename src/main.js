@@ -12,7 +12,7 @@ import { Joystick } from './input.js';
 import { UI } from './ui.js';
 import { Sound } from './audio.js';
 import { drawEnemyBase, drawEnemyEmit, drawShots, drawPickups, combatLights, drawBossBase, drawBossEmit, bossLights } from './enemy-art.js';
-import { drawLamplighter, drawItem, itemLight, drawBundle, drawResident, drawSleeperGlow, drawPendulum, drawVeraEcho } from './actors-art.js';
+import { drawLamplighter, drawItem, itemLight, drawBundle, drawResident, drawSleeperGlow, drawPendulum, drawLiraEcho } from './actors-art.js';
 import { sealDoorSprite } from './tiles.js';
 import { TILE } from './world.js';
 import { RESIDENTS, MEMORIES, memoryOf } from './story.js';
@@ -21,14 +21,16 @@ import { drawHazards } from './hazards.js';
 import { Prologue, LAND } from './prologue.js';
 import { Ending, HOME } from './ending.js';
 import { loadSettings, saveSettings, changeSetting } from './settings.js';
-import { drawVeraCrystal, drawLens } from './actors-art.js';
+import { drawLiraCrystal, drawLens } from './actors-art.js';
 import { Trophies } from './trophies.js';
 import { drawUrn, drawUrnGlint, drawWisp, drawElite, Critters, edgeArrow } from './extras.js';
 import { KEEP } from './game.js';
-import { TIPS } from './dialogue.js';
+import { TIPS, SHOP } from './dialogue.js';
+import { drawPortal, drawAltar, drawMote, drawRuneBarrier, drawStall, drawQuestItem } from './gates-art.js';
+import { portalCenter, altarCenter, gateOpen, trialDone, trialGate, MERCHANTS, hintShown, hintTarget, TRIALS } from './quest.js';
+const QUEST_KINDS = new Set(['herb', 'sheet', 'gear']);
 const RES = Object.fromEntries(RESIDENTS.map(r => [r.id, r]));
 const FAMILY = {
-  ignat: { id: 'ignat', pal: [[150, 150, 160], [40, 50, 80], [230, 200, 120], [226, 186, 156]], home: ['СПАСИБО, ОГОНЁК.\nТЫ ВЕРНУЛ МНЕ ДОЧЬ.', 'Я ДУМАЛ, БЕЗ СВЕТА\nНЕ БУДЕТ БОЛИ...', 'А БЕЗ СВЕТА НЕ БЫЛО\nИ НАС САМИХ.'] },
   vera: { id: 'vera', pal: [[250, 190, 90], [200, 80, 90], [255, 240, 210], [244, 200, 170]], home: ['ТЫ ГОРИШЬ, КАК МОЙ\nФОНАРИК! ПРИВЕТ!', 'ПАПА ГОВОРИТ, ТЫ -\nПОСЛЕДНИЙ ЛУЧ МАЯКА.', 'ЗНАЧИТ, ТЫ ВСЁ ВРЕМЯ\nМЕНЯ ПОМНИЛ.'] },
 };
 
@@ -193,6 +195,9 @@ function act(a) {
       store.clear(); load(true, { ng, keep }); startPrologue(); break;
     }
     case 'travel': mode = 'travel'; break;
+    case 'gates': mode = 'gates'; sound.play('chime'); break;
+    case 'trial': if (game.beginTrial()) sound.play('great'); break;
+    case 'stall': if (game.atMerchant) { game.openShop(game.atMerchant); mode = 'shop'; shopMsg = null; } break;
     case 'mem-next': {
       const M = MEMORIES[memory.idx];
       if (memory.t < 0.3) break;
@@ -219,11 +224,17 @@ function act(a) {
         if (key === 'shake' && settings.shake) shake = 0.4;
         break;
       }
+      if (a.startsWith('gt-')) {
+        const from = { x: game.player.x, y: game.player.y };
+        if (game.portalTo(a.slice(3))) { centerCam(true); flash = 0.9; shake = 0.3; sound.play('portal'); renderer.ps.emit('burst', from.x, from.y, 30, { c: [200, 220, 255] }); renderer.ps.emit('burst', game.player.x, game.player.y, 60, { c: [255, 230, 170] }); renderer.ps.emit('ring', game.player.x, game.player.y, 1, { c: [255, 240, 200] }); }
+        mode = game.dialogue ? 'dialogue' : 'play'; break;
+      }
       if (a.startsWith('go-')) { if (game.travel(a.slice(3))) { centerCam(true); flash = 0.7; sound.play('chime'); renderer.ps.emit('burst', game.player.x, game.player.y, 40, { c: [255, 220, 140] }); } mode = 'play'; break; }
       if (a.startsWith('mem-')) { memory = { idx: +a.slice(4), page: 0, t: 0, from: 'journal' }; mode = 'memory'; break; }
       if (a.startsWith('buy-')) {
         const ok = game.buy(a.slice(4));
-        shopMsg = { text: ok ? 'СПАСИБО, ОГОНЁК!' : 'НЕ ХВАТАЕТ ИСКР', ok, t: 0 };
+        const it = SHOP.find(x => x.id === a.slice(4)), full = it && it.use && game.player.hp >= game.player.maxHp;
+        shopMsg = { text: ok ? 'СПАСИБО, ОГОНЁК!' : full ? 'ТЫ И ТАК ПОЛОН СИЛ' : 'НЕ ХВАТАЕТ ИСКР', ok, t: 0 };
         sound.play(ok ? 'buy' : 'deny');
         if (ok && game.dialogue) mode = 'dialogue';
       }
@@ -294,6 +305,16 @@ function handleEvents() {
         break;
       }
       case 'rest': toast = { text: 'ПЛАМЯ ВОССТАНОВЛЕНО', t: 0 }; ps.emit('ember', game.player.x, game.player.y, 16, { c: [255, 210, 120] }); break;
+      case 'portal': toast = { text: ZONE_NAMES[e.zone], t: 0 }; break;
+      case 'trialStart': sound.play('bell'); shake = 0.3; ps.emit('ring', e.x, e.y, 1, { c: [210, 150, 255] }); ps.emit('burst', e.x, e.y, 30, { c: [200, 140, 255] }); toast = { text: TRIALS[e.id].name, t: 0 }; break;
+      case 'trialWave': sound.play('chime'); toast = { text: 'ВОЛНА ' + (e.wave + 1), t: 0 }; break;
+      case 'trialSpawn': ps.emit('burst', e.x, e.y, 12, { c: [200, 120, 255] }); break;
+      case 'mote': sound.play('pickup'); ps.emit('burst', e.x, e.y, 20, { c: [255, 230, 150] }); break;
+      case 'trialPass': sound.play('great'); sound.play('trophy'); flash = 0.6; shake = 0.4; ps.emit('burst', e.x, e.y, 70, { c: [230, 190, 255] }); ps.emit('ring', e.x, e.y, 1, { c: [255, 240, 255] }); break;
+      case 'trialFail': sound.play('deny'); toast = { text: 'ИСПЫТАНИЕ ПРЕРВАНО', t: 0 }; ps.emit('darkspark', e.x, e.y, 20); break;
+      case 'runeFall': { const gt = trialGate(game, e.zone); if (gt) for (const [x, y] of gt.tiles) if (Math.random() < 0.5) ps.emit('ember', x * TS + 4, -(y + 1) * TS + 4, 2, { c: [210, 160, 255] }); break; }
+      case 'questDone': sound.play('trophy'); ps.emit('burst', e.x, e.y, 40, { c: [255, 220, 140] }); break;
+      case 'twist': sound.play('echo'); break;
       case 'death':
         sound.over(); sound.bossMusic(false); deathFade = 1; flash = 0;
         ps.emit('darkspark', e.x, e.y, 30);
@@ -412,6 +433,13 @@ function sceneState(playing) {
   const g = game, near = g.enemies.filter(e => e.alive && Math.abs(e.x - cam.x - view.w / 2) < view.w && Math.abs(e.y - cam.y - view.h / 2) < view.h);
   const live = near.filter(e => !e.prop), urns = near.filter(e => e.prop);
   const n = g.world.npcs[0], items = g.items;
+  const onScr = (x, y) => Math.abs(x - cam.x - view.w / 2) < view.w && Math.abs(y - cam.y - view.h / 2) < view.h;
+  const here = g.room ? g.room.zone : 'hub';
+  const portals = g.world.portals.map(pt => ({ pt, ...portalCenter(pt), open: gateOpen(g, pt.zone) })).filter(o => onScr(o.x, o.y));
+  const altars = g.world.trials.map(a => ({ a, x: a.x * TS + 4, y: -a.y * TS, done: trialDone(g, a.id) })).filter(o => onScr(o.x, o.y));
+  const stalls = g.world.merchants.map(m => ({ m, x: m.x * TS + 4, y: -m.y * TS })).filter(o => onScr(o.x, o.y));
+  const motes = g.trial && g.trial.kind === 'race' ? g.trial.motes.filter(m => !m.got) : [];
+  const barriers = g.world.gates.filter(gt => gt.kind === 'trial' && !trialDone(g, gt.zone) && gt.tiles.some(([x, y]) => onScr(x * TS, -y * TS)));
   const lights = [...combatLights(g.combat, live), ...items.map(itemLight)];
   const nl = wpx(n); lights.push({ x: nl.x + 4, y: nl.y - 12, rgb: [0.9, 0.6, 0.3], r: 16 });
   const ar = g.world.byId['cat-boss'];
@@ -422,17 +450,21 @@ function sceneState(playing) {
     if (g.spider && g.spider.alive) lights.push({ x: g.spider.x, y: g.spider.y, rgb: [0.7, 0.3, 0.6], r: 48 });
   }
   // residents: asleep where they fell, or home at their doors once woken
-  const onScr = (x, y) => Math.abs(x - cam.x - view.w / 2) < view.w && Math.abs(y - cam.y - view.h / 2) < view.h;
   const sleepers = g.sleepers.filter(s => !g.woke.has(s.id)).map(s => ({ R: RES[s.id], x: s.x * TS + 4, y: -s.y * TS })).filter(o => onScr(o.x, o.y));
   const homes = g.world.homes.filter(h => g.woke.has(h.id)).map(h => ({ R: RES[h.id], x: h.x * TS + 4, y: -h.y * TS })).filter(o => onScr(o.x, o.y));
   for (const o of sleepers) lights.push({ x: o.x, y: o.y - 12, rgb: [0.35, 0.5, 0.8], r: 12 });
+  for (const o of portals) lights.push({ x: o.x, y: o.y, rgb: o.open ? [0.8, 0.75, 0.6] : [0.3, 0.25, 0.45], r: o.open ? 46 : 22 });
+  for (const o of altars) lights.push({ x: o.x, y: o.y - 10, rgb: o.done ? [0.25, 0.22, 0.3] : [0.55, 0.3, 0.8], r: 20 });
+  for (const o of stalls) lights.push({ x: o.x + 11, y: o.y - 17, rgb: [0.85, 0.6, 0.3], r: 26 });
+  for (const m of motes) lights.push({ x: m.x, y: m.y, rgb: [0.9, 0.75, 0.4], r: 16, noMap: true });
+  for (const gt of barriers) { const [x, y] = gt.tiles[Math.floor(gt.tiles.length / 2)]; lights.push({ x: x * TS + 4, y: -(y + 1) * TS + 4, rgb: [0.5, 0.25, 0.75], r: 30 }); }
   // a woken resident greets the flame flying by
   for (const o of homes) {
     const near = Math.hypot(o.x - g.player.x, o.y - 6 - g.player.y) < 26;
     if (near && !o.R._greet) { o.R._greet = { t, i: ((o.R._gi = (o.R._gi || 0) + 1) - 1) % o.R.home.length }; }
     if (!near && o.R._greet && t - o.R._greet.t > 3.5) o.R._greet = null;
   }
-  // the clock tower: pendulums, the sealed door, Vera's echoes
+  // the clock tower: pendulums, the sealed door, Lira's echoes
   const pends = g.world.pendulums.filter(pd => Math.abs(pd.x - cam.x - view.w / 2) < view.w && Math.abs(pd.y + pd.len / 2 - cam.y - view.h / 2) < view.h).map(pd => ({ pd, b: g.pendulum(pd) }));
   for (const o of pends) lights.push({ x: o.b.x, y: o.b.y, rgb: [0.5, 0.36, 0.14], r: 14 });
   const sg = g.sealGate, door = sg && (() => { const xs = sg.tiles.map(q => q[0]), ys = sg.tiles.map(q => q[1]); return { x: Math.round((Math.min(...xs) + Math.max(...xs) + 1) / 2 * TS) - 28, y: -Math.min(...ys) * TS }; })();
@@ -445,8 +477,8 @@ function sceneState(playing) {
   const LZ = g.world.lens, lensOn = LZ && onScr(LZ.x, LZ.y) ? { x: LZ.x, y: LZ.y, lit: !g.shade } : null;
   if (lensOn) lights.push(lensOn.lit ? { x: LZ.x, y: LZ.y, rgb: [1, 0.8, 0.45], r: 90 } : { x: LZ.x, y: LZ.y, rgb: [0.35, 0.2, 0.5], r: 30 });
   if (g.shade && g.shade.dark > 0) lights.push({ x: g.player.x, y: g.player.y, rgb: [0.2, 0.1, 0.25], r: 20, noGlow: true });
-  // after the ending: Vera and Ignat at the lamplighter's side in the square
-  const family = g.ended ? [{ R: FAMILY.ignat, x: nl.x - 16, y: nl.y + 4 }, { R: FAMILY.vera, x: nl.x - 8, y: nl.y + 4 }].filter(o => onScr(o.x, o.y)) : [];
+  // after the ending: Lira and Elias at the lamplighter's side in the square
+  const family = g.ended ? [{ R: FAMILY.vera, x: nl.x - 8, y: nl.y + 4 }].filter(o => onScr(o.x, o.y)) : []; // Lira home at her father's side
   for (const o of family) { const near = Math.hypot(o.x - g.player.x, o.y - 6 - g.player.y) < 26; if (near && !o.R._greet) o.R._greet = { t, i: ((o.R._gi = (o.R._gi || 0) + 1) - 1) % o.R.home.length }; if (!near && o.R._greet && t - o.R._greet.t > 3.5) o.R._greet = null; }
   const bosses = g.bosses.filter(b => b.alive && Math.abs(b.x - cam.x - view.w / 2) < view.w && Math.abs(b.y - cam.y - view.h / 2) < view.h);
   for (const b of bosses) lights.push(...bossLights(b));
@@ -465,10 +497,13 @@ function sceneState(playing) {
     lights,
     drawBase: (c, cm, tt) => {
       drawLamplighter(c, n, cm, tt, true);
+      for (const o of portals) drawPortal(c, o.x - cm.x, o.y - cm.y, o.pt.zone, o.open, tt, true);
+      for (const o of altars) drawAltar(c, o.x - cm.x, o.y - cm.y, o.a.id, tt, o.done, g.trial && g.trial.id === o.a.id, true);
+      for (const o of stalls) drawStall(c, o.m, o.x - cm.x, o.y - cm.y, tt, MERCHANTS[o.m.id]);
       for (const o of sleepers) drawResident(c, o.R, o.x - cm.x, o.y - cm.y, tt, true);
       for (const o of homes) drawResident(c, o.R, o.x - cm.x, o.y - cm.y, tt, false);
       for (const o of family) drawResident(c, o.R, o.x - cm.x, o.y - cm.y, tt, false);
-      if (vera) drawVeraCrystal(c, vera.x - cm.x, vera.y - cm.y, tt, true);
+      if (vera) drawLiraCrystal(c, vera.x - cm.x, vera.y - cm.y, tt, true);
       if (lensOn) drawLens(c, lensOn.x - cm.x, lensOn.y - cm.y, lensOn.lit, tt, true);
       for (const u of urns) drawUrn(c, u, cm, tt);
       critters.draw(c, cm, tt);
@@ -483,7 +518,11 @@ function sceneState(playing) {
       if (g.wisp) drawWisp(c, g.wisp, cm, tt);
       for (const u of urns) drawUrnGlint(c, u, cm, tt);
       for (const b of bosses) drawBossEmit(c, b, cm, tt);
-      for (const it of items) drawItem(c, it, cm, tt);
+      for (const it of items) (QUEST_KINDS.has(it.kind) ? drawQuestItem : drawItem)(c, it, cm, tt);
+      for (const o of portals) drawPortal(c, o.x - cm.x, o.y - cm.y, o.pt.zone, o.open, tt, false, g.atPortal === o.pt.zone);
+      for (const o of altars) drawAltar(c, o.x - cm.x, o.y - cm.y, o.a.id, tt, o.done, g.trial && g.trial.id === o.a.id, false);
+      motes.forEach((m, k) => drawMote(c, m.x - cm.x, m.y - cm.y, tt, k));
+      for (const gt of barriers) drawRuneBarrier(c, gt.tiles, cm, tt);
       if (g.bundle) drawBundle(c, g.bundle, cm, tt);
       drawShots(c, g.combat, cm, tt);
       drawFightFx(c, g, cm, tt, hide);
@@ -491,8 +530,8 @@ function sceneState(playing) {
       drawPickups(c, g.combat, cm, tt);
       for (const o of sleepers) drawSleeperGlow(c, o.x - cm.x, o.y - cm.y, tt);
       for (const o of pends) drawPendulum(c, o.pd.x - cm.x, o.pd.y - cm.y, o.b.x - cm.x, o.b.y - cm.y, false, tt);
-      for (const o of echoes) drawVeraEcho(c, o.x - cm.x, o.y - cm.y, tt);
-      if (vera) drawVeraCrystal(c, vera.x - cm.x, vera.y - cm.y, tt, false);
+      for (const o of echoes) drawLiraEcho(c, o.x - cm.x, o.y - cm.y, tt);
+      if (vera) drawLiraCrystal(c, vera.x - cm.x, vera.y - cm.y, tt, false);
       if (lensOn) drawLens(c, lensOn.x - cm.x, lensOn.y - cm.y, lensOn.lit, tt, false);
       ghostShimmer(c, cm, tt, ghostOn);
       if (!hide && p.inWater && p.abilities.has('bubble')) { // the bubble of light round the flame under water
@@ -568,7 +607,7 @@ const uiState = () => ({ settings, memory, joy, dashPressT, game, muted: sound.m
 function voiceOf(d) {
   const who = d.who || '';
   if (d.key && /^(intro|lamplighter)/.test(d.key)) return 0.42;
-  if (who === 'ЭХО ВЕРЫ') return 1.25;
+  if (who === 'ЭХО ЛИРЫ') return 1.25;
   if (who) { let h = 0; for (const ch of who) h = (h * 31 + ch.charCodeAt(0)) % 997; return 0.55 + (h % 40) / 100; }
   return 0.9; // the voice of the lantern
 }
@@ -699,6 +738,11 @@ function frame(now) {
       edgeArrow(uctx, view, e.x - cf.x, e.y - cf.y, e.elite ? [255, 90, 90] : [220, 120, 200], t, view.safeTop || 0, view.safeBot || 0); na++;
     }
     if (game.wisp && off(game.wisp.x, game.wisp.y)) edgeArrow(uctx, view, game.wisp.x - cf.x, game.wisp.y - cf.y, [170, 230, 255], t, view.safeTop || 0, view.safeBot || 0);
+    if (settings.hints && hintShown(game) && !game.trial) { // the hint's arrow toward the next step
+      const ht = hintTarget(game);
+      if (ht && off(ht.x, ht.y)) edgeArrow(uctx, view, ht.x - cf.x, ht.y - cf.y, [255, 220, 130], t, view.safeTop || 0, view.safeBot || 0);
+      else if (ht) { const bx = Math.round(ht.x - cf.x), by = Math.round(ht.y - cf.y - 26 + Math.sin(t * 4) * 2); uctx.fillStyle = 'rgb(255,220,130)'; for (let i = 0; i < 4; i++) uctx.fillRect(bx - 3 + i, by + i, 7 - i * 2, 1); }
+    }
     if (game.bundle && off(game.bundle.x, game.bundle.y)) edgeArrow(uctx, view, game.bundle.x - cf.x, game.bundle.y - cf.y, [255, 200, 90], t, view.safeTop || 0, view.safeBot || 0);
     if (plaque && plaque.t < 2.4) { const a = Math.min(1, plaque.t / 0.3, (2.4 - plaque.t) / 0.5); if (a > 0.2) drawText(uctx, plaque.text, Math.floor(view.w / 2), (view.safeTop || 0) + 44, { color: a > 0.6 ? [220, 200, 255] : [110, 100, 140], outline: OUT_C, align: 'center' }); }
   }
@@ -732,5 +776,5 @@ else if (params.has('play') || params.has('room')) {
   if (params.get('mode') === 'map') act('map'); else if (params.get('mode')) mode = params.get('mode');
 }
 requestAnimationFrame(frame);
-window.__fonar = { get game() { return game; }, cam, get view() { return view; }, get mode() { return mode; }, set mode(m) { mode = m; }, act, joy, renderer: () => renderer };
+window.__fonar = { get game() { return game; }, cam, centerCam, get view() { return view; }, get mode() { return mode; }, set mode(m) { mode = m; }, act, joy, renderer: () => renderer };
 if ('serviceWorker' in navigator && !params.has('nosw')) navigator.serviceWorker.register('./sw.js').catch(() => { });

@@ -36,6 +36,7 @@ export class World {
     this.seed = seed;
     this.version = 0; this.dirty = [];
     this.lanterns = []; this.sleepers = []; this.echoes = []; this.homes = []; this.decor = []; this.spawns = []; this.items = []; this.npcs = []; this.gates = [];
+    this.portals = []; this.trials = []; this.merchants = []; // Star Gates, trial altars, merchants' stalls
     this.winds = []; this.pendulums = []; // {x0,y0,x1,y1 tiles, fx,fy px/s^2, wall}: streams carry the flame, walls only a dash crosses
     const cxs = ROOMS.flatMap(r => [r.cx, r.cx + r.w - 1]), cys = ROOMS.flatMap(r => [r.cy, r.cy + r.h - 1]);
     this.cxMin = Math.min(...cxs); this.cyMin = Math.min(...cys);
@@ -147,10 +148,10 @@ export class World {
     const gateSet = new Set();
     const dist = ([x, y]) => horiz ? Math.min(Math.abs(x - a.x1), Math.abs(x - a.x0))
       : a.zone === 'hub' ? GROUND_TOP - y : Math.min(Math.abs(y - a.y1), Math.abs(y - a.y0));
-    if (gate === 'dash' || gate === 'flame' || gate === 'ghost' || gate === 'seal') {
+    if (gate === 'dash' || gate === 'flame' || gate === 'ghost' || gate === 'seal' || gate === 'trial') {
       const keys = [...new Set(solidTiles.map(dist))].sort((p, q) => p - q).slice(0, 3);
       for (const t of solidTiles) if (keys.includes(dist(t))) gateSet.add(t);
-      this.gates.push({ from: a.id, to: b.id, kind: gate, tiles: [...gateSet] });
+      this.gates.push({ from: a.id, to: b.id, kind: gate, tiles: [...gateSet], zone: b.zone });
     } else if (gate === 'wind') {
       // a curtain of wind three tiles thick across the tunnel, blowing back toward a
       const keys = [...new Set(tiles.map(dist))].sort((p, q) => p - q).slice(1, 4);
@@ -161,7 +162,7 @@ export class World {
       this.winds.push(w);
       this.gates.push({ from: a.id, to: b.id, kind: 'wind', tiles: band, wind: w });
     }
-    const gateTile = gate === 'flame' ? (a.zone === 'catacombs' || b.zone === 'catacombs' ? TILE.WEB : TILE.THORN) : gate === 'ghost' ? TILE.GHOST : gate === 'seal' ? TILE.VOID : TILE.PLANK;
+    const gateTile = gate === 'flame' ? (a.zone === 'catacombs' || b.zone === 'catacombs' ? TILE.WEB : TILE.THORN) : gate === 'ghost' ? TILE.GHOST : gate === 'seal' || gate === 'trial' ? TILE.VOID : TILE.PLANK;
     for (const t of tiles) {
       const [x, y] = t;
       if (gateSet.has(t)) { this.fg[this.idx(x, y)] = gateTile; this.wall[this.idx(x, y)] = gate === 'dash' ? WALL.PLANK : wallOf(x, y); }
@@ -175,14 +176,15 @@ export class World {
   // meandering 4-wide carve from p to q inside room r (kept above the water line)
   _worm(r, p, q, rng) {
     let x = p.x, y = p.y, guard = 0;
-    const minY = r.water ? r.waterLine + 2 : r.y0 + 2;
+    // above the water line, unless the exit itself lies below it (then the way down stays flooded)
+    const minY = r.water ? Math.min(r.waterLine + 2, p.y) : r.y0 + 2;
     while ((Math.abs(x - q.x) > 1 || Math.abs(y - q.y) > 1) && guard++ < 600) {
       const dx = q.x - x, dy = q.y - y;
       if (rng() < 0.25) { x += rng() < 0.5 ? 1 : -1; } else if (Math.abs(dx) > Math.abs(dy) ? rng() < 0.8 : rng() < 0.2) x += Math.sign(dx); else y += Math.sign(dy);
       x = Math.max(r.x0 + 2, Math.min(r.x1 - 2, x)); y = Math.max(minY, Math.min(r.y1 - 2, y));
       for (let j = -2; j <= 1; j++) for (let i = -2; i <= 1; i++) {
         const t = this.get(x + i, y + j);
-        if (isSolid(t) && !isGate(t) || t === TILE.WATER) this.fg[this.idx(x + i, y + j)] = TILE.AIR;
+        if (isSolid(t) && !isGate(t) || t === TILE.WATER) this.fg[this.idx(x + i, y + j)] = r.water && y + j <= r.waterLine ? TILE.WATER : TILE.AIR;
       }
     }
   }
@@ -204,8 +206,25 @@ export class World {
       for (let x = ax - 2; x <= ax + 2; x++) if (!isSolid(this.get(x, fy - 1))) { this.fg[this.idx(x, fy - 1)] = base; }
       this.lanterns.push({ x: ax, y: fy + 2, color: 'amber', lit: false, mount: 'great', t: rng() * 10, great: true, id: c.great, locked: !!c.boss });
     }
+    // a spot on a floor near the anchor, cleared to a w x h box above it
+    const spot = (dx, w, h, base) => {
+      const minY = r.water ? r.waterLine + 1 : r.y0 + 1, x = Math.max(r.x0 + 3, Math.min(r.x1 - 3, ax + dx));
+      const y = Math.max(minY, this.floorBelow(x, r.anchor.y + 2, minY));
+      this.clear(x - (w >> 1), y, x + (w >> 1), y + h - 1);
+      for (let i = x - (w >> 1); i <= x + (w >> 1); i++) if (!isSolid(this.get(i, y - 1))) this.fg[this.idx(i, y - 1)] = base;
+      return { x, y };
+    };
+    const base = r.zone === 'roofs' ? TILE.SLATE : r.zone === 'clock' ? TILE.BRASS : r.zone === 'lighthouse' ? TILE.MARBLE : r.zone === 'crystal' ? TILE.CRYSTAL : TILE.STONE;
+    if (c.portal && r.zone !== 'hub') {
+      const s = spot(c.great ? -10 : -3, 7, 9, base);
+      this.portals.push({ zone: r.zone, x: s.x, y: s.y, room: r.id });
+      if (c.shop) { const m = spot(c.great ? 9 : 7, 5, 5, base); this.merchants.push({ id: c.shop, x: m.x, y: m.y, room: r.id }); }
+    }
+    if (c.trial) { const s = spot(c.trial === 'race' ? 0 : 6, 5, 6, base); this.trials.push({ id: r.zone, kind: c.trial, x: s.x, y: s.y, room: r.id }); }
+    let qn = 0;
     for (const [kind, id] of c.items || []) {
-      const p = { x: ax + (rng() < 0.5 ? -4 : 4), y: r.anchor.y + 1 };
+      const quest = kind !== 'shard' && kind !== 'ember';
+      const p = quest ? { x: Math.max(r.x0 + 3, Math.min(r.x1 - 3, ax + (qn++ % 2 ? 10 : -10))), y: r.anchor.y + 1 } : { x: ax + (rng() < 0.5 ? -4 : 4), y: r.anchor.y + 1 };
       this.clear(p.x - 1, p.y - 1, p.x + 1, p.y + 1);
       this.items.push({ kind, id, x: p.x, y: p.y, gated: r.gatedIn });
     }
@@ -289,7 +308,7 @@ export class World {
       }
       this.sleepers.push({ id: R.id, x, y, room: r.id });
     }
-    // Vera's echoes stand on a floor too (only the ghost light shows them)
+    // Lira's echoes stand on a floor too (only the ghost light shows them)
     for (const E of ECHOES) {
       const r = this.byId[E.room], x = r.anchor.x + E.at;
       const minY = r.water ? r.waterLine + 1 : r.y0 + 1;

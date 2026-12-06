@@ -114,9 +114,9 @@ export function drawPendulum(ctx, px, py, bx, by, base, t) {
   }
 }
 
-// An echo of Vera: a translucent little girl in a hooded cloak, her lantern held out, flickering in
+// An echo of Lira: a translucent little girl in a hooded cloak, her lantern held out, flickering in
 // and out like a memory (emissive, drawn over everything)
-export function drawVeraEcho(ctx, x, y, t) {
+export function drawLiraEcho(ctx, x, y, t) {
   const fl = 0.55 + 0.25 * Math.sin(t * 2.2) + (Math.sin(t * 17) > 0.9 ? -0.3 : 0);
   const bob = Math.round(Math.sin(t * 1.6) * 1.5);
   const rows = ['..hhh...', '.hHHHh..', '.hFfFh..', '.hfefh..', '..hfh...', '.cCCCc..', 'cCCCCCcl', 'cCcCCCcL', '.cCCCc.l', '.cCCCc..', 'cCCCCCc.', '.ss.ss..'];
@@ -130,13 +130,13 @@ export function drawVeraEcho(ctx, x, y, t) {
   for (let k = 0; k < 4; k++) { const p = (t * 0.5 + k / 4) % 1; ctx.fillStyle = `rgba(190,230,255,${(1 - p) * 0.7})`; ctx.fillRect(Math.round(x - 3 + ((k * 5) % 7) + Math.sin(t * 2 + k) * 1.5), Math.round(y - 4 - p * 18), 1, 1); }
 }
 
-// Vera asleep inside a crystal in the heart of the mountain: a tall hexagonal prism of pale blue,
+// Lira asleep inside a crystal in the heart of the mountain: a tall hexagonal prism of pale blue,
 // facets catching the light, smaller crystals at its foot; inside, the girl standing with her eyes
 // shut, her lantern in one hand and the star's shard held to her chest. base: the crystal and the
 // girl (lit pass); emit: glints on the edges, the lantern and the shard (they glow).
 const VERA = ['..hhh..', '.hhhhh.', '.hsssh.', '.hs-sh.', '..sss..', '.cCCCc.', 'cCC*CCc', 'cCCCCCc', '.cCCCc.', '.cCCCc.', 'cCCCCCc', 'cCCCCCc', '..s.s..', '..s.s..'];
 const VK = { h: [120, 80, 50], s: [210, 190, 200], '-': [90, 70, 90], c: [110, 50, 70], C: [160, 70, 90], '*': [255, 250, 220] };
-export function drawVeraCrystal(ctx, x, y, t, base) {
+export function drawLiraCrystal(ctx, x, y, t, base) {
   x = Math.round(x); y = Math.round(y);
   const H = 36, W = 11;
   const shape = (j) => j < H - 8 ? W - (j < 3 ? 3 - j : 0) : Math.max(0, Math.round((H - j) * W / 8));

@@ -13,6 +13,8 @@ export const ZONE_COL = {
   catacombs: { open: [44, 32, 82], edge: [172, 130, 244], name: [200, 170, 255] },
   roofs: { open: [24, 64, 72], edge: [110, 230, 200], name: [140, 240, 210] },
   clock: { open: [72, 52, 24], edge: [240, 200, 100], name: [255, 220, 140] },
+  crystal: { open: [28, 48, 86], edge: [140, 220, 255], name: [170, 230, 255] },
+  lighthouse: { open: [64, 60, 84], edge: [240, 236, 250], name: [250, 246, 255] },
 };
 const GATE_COL = { [TILE.PLANK]: [196, 128, 64], [TILE.THORN]: [240, 90, 170], [TILE.WEB]: [230, 226, 246], [TILE.GHOST]: [100, 240, 220] };
 export const ZOOMS = [0.5, 1, 2];
@@ -108,6 +110,24 @@ export class MiniMap {
         ctx.fillRect(x, y - 1, iz > 1 ? 2 : 1, 2);
       }
     }
+    // Star Gates (a ring), trial stones (violet until passed), merchants' stalls
+    for (const pt of w.portals || []) {
+      if (!visited(pt.x, pt.y)) continue;
+      const [x, y] = toS(pt.x, pt.y + 3);
+      ctx.fillStyle = 'rgb(200,220,255)';
+      ctx.fillRect(x - 2, y - 3, 5, 1); ctx.fillRect(x - 2, y + 2, 5, 1); ctx.fillRect(x - 3, y - 2, 1, 4); ctx.fillRect(x + 3, y - 2, 1, 4);
+      ctx.fillStyle = `rgba(255,240,200,${0.5 + 0.4 * Math.sin(t * 4)})`; ctx.fillRect(x - 1, y - 1, 3, 2);
+    }
+    for (const a of w.trials || []) {
+      if (!visited(a.x, a.y)) continue;
+      const [x, y] = toS(a.x, a.y + 1), done = g.seen && g.seen.has('trial-' + a.id);
+      ctx.fillStyle = done ? 'rgb(120,110,140)' : `rgb(200,140,255)`; ctx.fillRect(x - 1, y - 3, 3, 5); ctx.fillRect(x, y - 4, 1, 1);
+    }
+    for (const m of w.merchants || []) {
+      if (!visited(m.x, m.y)) continue;
+      const [x, y] = toS(m.x, m.y + 1);
+      ctx.fillStyle = 'rgb(255,170,90)'; ctx.fillRect(x - 2, y - 3, 5, 2); ctx.fillStyle = 'rgb(160,110,70)'; ctx.fillRect(x - 2, y - 1, 1, 3); ctx.fillRect(x + 2, y - 1, 1, 3);
+    }
     // the lamplighter and residents
     for (const n of w.npcs) {
       const r = w.roomAt(n.x, n.y); if (!r || known(r) !== 'visited') continue;
@@ -142,7 +162,7 @@ export class MiniMap {
       const r = w.roomAt(tx, ty), o = w.byId[gt.from], q = w.byId[gt.to];
       if (!(known(o) === 'visited' || known(q) === 'visited') && !(r && known(r) === 'visited')) continue;
       const [x, y] = toS(tx, ty);
-      const c = { dash: [255, 170, 90], wind: [170, 210, 255], flame: [255, 100, 190], ghost: [100, 240, 220] }[gt.kind];
+      const c = { dash: [255, 170, 90], wind: [170, 210, 255], flame: [255, 100, 190], ghost: [100, 240, 220], trial: [200, 140, 255], seal: [255, 120, 160] }[gt.kind] || [200, 200, 200];
       ctx.fillStyle = `rgba(${c.join()},${0.6 + 0.4 * Math.sin(t * 5)})`;
       ctx.fillRect(x - 2, y - 2, 5, 5); ctx.fillStyle = 'rgb(20,8,30)'; ctx.fillRect(x - 1, y - 1, 3, 3);
       ctx.fillStyle = `rgb(${c.join()})`; ctx.fillRect(x, y - 1, 1, 2);
@@ -209,6 +229,7 @@ export class MiniMap {
     const rows = [
       [[255, 214, 100], 'ВЕЛИКИЙ ФОНАРЬ'], [[255, 200, 90], 'ФОНАРЬ ГОРИТ'], [[96, 84, 110], 'ФОНАРЬ ПОГАС'],
       [[180, 230, 255], 'СПЯЩИЙ ЖИТЕЛЬ'], [[255, 140, 60], 'НАХОДКА'], [[255, 80, 170], 'БОСС'],
+      [[200, 220, 255], 'ЗВЁЗДНЫЕ ВРАТА'], [[200, 140, 255], 'РУННЫЙ КАМЕНЬ'], [[255, 170, 90], 'ЛАВКА'],
       [[255, 170, 90], 'НУЖЕН РЫВОК'], [[255, 100, 190], 'НУЖНО РОЗОВОЕ ПЛАМЯ'], [[100, 240, 220], 'НУЖЕН ПРИЗРАЧНЫЙ СВЕТ'],
     ];
     const w = 170, h = rows.length * 11 + 10, x = Math.floor(view.w / 2 - w / 2), y = top + 48;

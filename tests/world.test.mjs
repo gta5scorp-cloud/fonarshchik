@@ -7,8 +7,10 @@ const world = new World(1);
 
 // flood fill over passable tiles from the start point. dash: planks break and walls of wind
 // can be crossed; pink: thorns and webs burn
-function reach(w, dash, pink = dash, ghost = pink, water = true) {
-  const seal = new Set((w.gates.find(g => g.kind === 'seal') || { tiles: [] }).tiles.map(([x, y]) => x + ',' + y));
+// the Star Gates join the districts: reaching one gate reaches them all (trials passed: runes down)
+function reach(w, dash, pink = dash, ghost = pink, water = true, gates = null) {
+  const seal = new Set(w.gates.filter(g => g.kind === 'trial').flatMap(g => g.tiles).map(([x, y]) => x + ',' + y));
+  const portals = w.portals.filter(p => !gates || gates.includes(p.zone)).map(p => [p.x, p.y + 3]);
   const seen = new Uint8Array(w.W * w.H);
   const idx = (x, y) => (y - w.yMin) * w.W + x;
   const windWall = (x, y) => (w.windAt(x, y) || []).some(o => o.wall);
@@ -16,11 +18,16 @@ function reach(w, dash, pink = dash, ghost = pink, water = true) {
     const t = w.get(x, y);
     if (!dash && windWall(x, y)) return false;
     if (!water && t === TILE.WATER) return false;
-    return !isSolid(t) || (dash && t === TILE.PLANK) || (pink && isBurnable(t)) || (ghost && t === TILE.GHOST) || (pink && seal.has(x + ',' + y));
+    return !isSolid(t) || (dash && t === TILE.PLANK) || (pink && isBurnable(t)) || (ghost && t === TILE.GHOST) || seal.has(x + ',' + y);
   };
   const s = w.start; const q = [[s.x, s.y]]; seen[idx(s.x, s.y)] = 1;
+  let warped = false;
   while (q.length) {
     const [x, y] = q.pop();
+    if (!warped && portals.some(([px, py]) => Math.abs(px - x) <= 1 && Math.abs(py - y) <= 1)) {
+      warped = true;
+      for (const [px, py] of portals) if (!seen[idx(px, py)]) { seen[idx(px, py)] = 1; q.push([px, py]); }
+    }
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || nx >= w.W || ny < w.yMin || ny >= w.yMin + w.H) continue;
@@ -54,13 +61,12 @@ test('every room is reachable from the start with all abilities', () => {
 });
 
 test('without dash, plank-gated areas are unreachable and the main route is not', () => {
-  const has = reach(world, false);
+  const has = reach(world, false, false, false, true, ['hub', 'catacombs']); // only the catacombs gate is attuned
   const great = (id) => world.lanterns.find(l => l.great && l.id === id);
   assert.ok(has(great('crypt').x, great('crypt').y), 'crypt lantern');
   assert.ok(roomReached(world, world.rooms.find(r => r.id === 'cat-boss'), has), 'boss arena');
   for (const id of ['shard-niche', 'shard-cache']) { const s = world.items.find(i => i.id === id); assert.ok(!has(s.x, s.y), `shard ${s.id} reachable without dash`); }
-  assert.ok(!roomReached(world, world.rooms.find(r => r.id === 'roofs-gate'), has), 'roofs gate');
-  assert.ok(!world.rooms.filter(r => r.zone === 'roofs').some(r => roomReached(world, r, has)), 'no rooftop without dash');
+  assert.ok(!world.rooms.filter(r => r.zone === 'roofs').some(r => roomReached(world, r, has)), 'no rooftop before the gate is attuned');
 });
 
 test('with dash but no pink flame: the rooftops up to the raven are open, burnable gates are shut', () => {
@@ -85,7 +91,7 @@ test('every wind gate is a wall of wind across its tunnel; flame gates are thorn
 
 test('every dash-gated exit is closed by planks', () => {
   const gated = ROOMS.flatMap(r => (r.exits || []).filter(e => e.gate === 'dash').map(e => [r.id, e.to]));
-  assert.ok(gated.length >= 4);
+  assert.ok(gated.length >= 3);
   for (const [a, b] of gated) {
     const g = world.gates.find(g => g.from === a && g.to === b);
     assert.ok(g, `gate ${a}->${b}`);
@@ -109,13 +115,11 @@ test('flame shards: ten in the world plus one in the shop; four embers', () => {
   assert.equal(world.items.filter(i => i.kind === 'ember').length, 4);
 });
 
-test('the clock tower: behind the seal; ghost walls hide its secrets and the chapel', () => {
+test('the clock tower: ghost walls hide its secrets and the chapel', () => {
   const noGhost = reach(world, true, true, false);
   assert.ok(roomReached(world, world.byId['clock-dial'], noGhost), 'the dial is on the main route');
   for (const id of ['clock-echo', 'clock-vault', 'cat-chapel']) assert.ok(!roomReached(world, world.byId[id], noGhost), id + ' needs the ghost light');
-  const noSeal = reach(world, true, false, false);
-  assert.ok(!roomReached(world, world.byId['clock-hall'], noSeal), 'the seal holds without the pink flame');
-  assert.equal(world.gates.filter(g => g.kind === 'ghost').length, 4);
+  assert.equal(world.gates.filter(g => g.kind === 'ghost').length, 3);
   assert.ok(world.pendulums.length >= 4);
   assert.equal(world.echoes.length, 4);
 });
@@ -160,9 +164,9 @@ test('deterministic for a seed', () => {
 test('the mountain: caves behind the dial, the lake guards the heart, the Lighthouse on top', () => {
   const all = reach(world, true, true, true);
   for (const id of ['cr-mouth', 'cr-hall', 'cr-boss', 'cr-lake', 'cr-heart', 'lh-stair', 'lh-lens']) assert.ok(roomReached(world, world.byId[id], all), id);
-  const noGhost = reach(world, true, true, false);
-  assert.ok(!roomReached(world, world.byId['cr-mouth'], noGhost), 'the caves need the ghost light');
-  const dry = reach(world, true, true, true, false);
+  const noGhost = reach(world, true, true, false, true, ['hub', 'catacombs', 'roofs', 'clock']);
+  assert.ok(!roomReached(world, world.byId['cr-mouth'], noGhost), 'the caves need the gate attuned');
+  const dry = reach(world, true, true, true, false, ['hub', 'catacombs', 'roofs', 'clock', 'crystal']);
   assert.ok(roomReached(world, world.byId['cr-boss'], dry), 'the serpent is reached dry');
   assert.ok(!roomReached(world, world.byId['cr-heart'], dry), 'the heart lies beyond deep water');
   const lake = world.byId['cr-lake'];

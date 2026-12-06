@@ -1,6 +1,6 @@
 // Кристальные пещеры: caverns inside the mountain under the Lighthouse. Dark violet stone with
 // geode walls, veins and clusters of blue crystal that glow, great crystal spires rising from the
-// floors and hanging from the ceilings, an underground lake. Here Vera sleeps inside a crystal.
+// floors and hanging from the ceilings, an underground lake. Here Lira sleeps inside a crystal.
 import { TILE, WALL, LANTERN_COLORS, isSolid } from '../world.js';
 import { fbm, noise2 } from '../rng.js';
 

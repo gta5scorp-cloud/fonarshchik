@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { openTrialGates } from '../src/quest.js';
 import { Game } from '../src/game.js';
 import { parseSave, KEY } from '../src/save.js';
 import * as STORY from '../src/story.js';
@@ -67,7 +68,7 @@ test('picking up the bundle restores the sparks', () => {
 test('every four flame shards raise maxHp by one', () => {
   const g = new Game(1, mem());
   const shards = g.world.items.filter(i => i.kind === 'shard');
-  g.player.sparks = 60; assert.equal(g.buy('shard'), true);
+  g.player.sparks = 150; assert.equal(g.buy('shard'), true);
   for (const s of shards.slice(0, 3)) { at(g, s); go(g); }
   while (g.dialogue) g.advanceDialogue();
   assert.equal(g.shards, 4);
@@ -84,8 +85,8 @@ test('buying: not enough sparks fails; the shard sells once; the map reveals the
   g.player.sparks = 10;
   assert.equal(g.buy('map'), false);
   g.player.sparks = 200;
-  assert.equal(g.buy('map'), true); assert.equal(g.knownMap, true); assert.equal(g.player.sparks, 170);
-  assert.equal(g.buy('shard'), true); assert.equal(g.buy('shard'), false); assert.equal(g.player.sparks, 110);
+  assert.equal(g.buy('map'), true); assert.equal(g.knownMap, true); assert.equal(g.player.sparks, 160);
+  assert.equal(g.buy('shard'), true); assert.equal(g.buy('shard'), false); assert.equal(g.player.sparks, 10);
 });
 
 test('defeating the boss grants dash, lights the arena lantern and saves', () => {
@@ -156,6 +157,7 @@ test('entering the lair from the tunnel above never traps the flame in the closi
   const ar = new Game(1, mem()).world.byId['cat-boss'];
   for (let xt = ar.x0 - 1; xt <= ar.x1 + 1; xt++) {
     const g = new Game(1, mem());
+    g.seen.add('trial-catacombs'); openTrialGates(g, 'catacombs'); // the rune on the lair has fallen
     if (g.world.get(xt, ar.y1 + 1) !== 0) continue; // only the doorway columns
     const p = g.player; p.x = xt * 8 + 4; p.y = -(ar.y1 + 8) * 8 + 4;
     for (let i = 0; i < 600 && !g.boss.active; i++) go(g, 1, { stick: { x: 0, y: 1 } });
@@ -177,11 +179,11 @@ test('a flame embedded in a solid tile can still move out of it', () => {
   assert.ok(p.y - y0 > 4);
 });
 
-test('Вспышка: bought for 80, hits every shadow nearby, clears hostile shots, then cools down', () => {
+test('Вспышка: bought for 90, hits every shadow nearby, clears hostile shots, then cools down', () => {
   const g = new Game(1, mem());
   go(g);
   g.player.sparks = 100;
-  assert.equal(g.buy('flash'), true); assert.ok(g.player.abilities.has('flash')); assert.equal(g.player.sparks, 20);
+  assert.equal(g.buy('flash'), true); assert.ok(g.player.abilities.has('flash')); assert.equal(g.player.sparks, 10);
   const p = g.player;
   const near = { ...g.enemies[0], x: p.x + 30, y: p.y, hp: 3, alive: true, frozen: true };
   const far = { ...g.enemies[1], x: p.x + 200, y: p.y, hp: 3, alive: true, frozen: true };
@@ -260,19 +262,6 @@ test('old saves without the rooftop fields still load', () => {
   assert.ok(parsed);
   const g2 = new Game(1, mem(), parsed);
   assert.ok(g2.raven && g2.spider);
-});
-
-test('the clock tower seal melts for the pink flame and stays open after load', () => {
-  const st = mem(), g = new Game(1, st);
-  const gate = g.sealGate, [x, y] = gate.tiles[0];
-  g.player.x = (x - 3) * 8 + 4; g.player.y = -(gate.tiles[2][1] + 1) * 8 + 4;
-  go(g, 3);
-  assert.ok(gate.tiles.every(([a, b]) => g.world.get(a, b) !== 0), 'no pink: still sealed');
-  g.player.abilities.add('pink'); step(g);
-  assert.ok(g.seen.has('unsealed'));
-  assert.ok(gate.tiles.every(([a, b]) => g.world.get(a, b) === 0));
-  const g2 = new Game(1, st, parseSave(st.raw));
-  assert.ok(gate.tiles.every(([a, b]) => g2.world.get(a, b) === 0));
 });
 
 test('defeating the clock keeper grants the ghost light; ghost walls let only it through', () => {

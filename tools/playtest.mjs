@@ -1,4 +1,5 @@
-// Bot playtest: flies the flame room to room along BFS paths for N seconds, reports errors and fps.
+// Bot playtest: flies the flame room to room along BFS paths (through the Star Gates between districts)
+// for N seconds, reports errors and fps.
 // Usage: node tools/playtest.mjs [seconds] [shotsDir]
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -20,7 +21,7 @@ try {
   await page.waitForTimeout(800);
   await page.evaluate((from) => {
     const F = window.__fonar, TS = 8;
-    const order = ['hub-street', 'hub-alley-w', 'cat-shaft', 'cat-flooded', 'cat-grotto', 'cat-crypt', 'cat-bones', 'cat-spitters', 'cat-secret1', 'cat-tunnels', 'cat-secret2', 'cat-deep', 'cat-preboss', 'cat-dead', 'cat-boss', 'cat-cocoon', 'hub-roofs', 'roofs-gate', 'roof-entry', 'roof-slope', 'roof-market', 'roof-clock', 'roof-laundry', 'roof-cliff', 'roof-dovecote', 'roof-bridge', 'roof-chimneys', 'roof-vanes', 'roof-belfry', 'roof-arena', 'roof-attic', 'roof-clock', 'clock-hall', 'clock-works', 'clock-vault', 'clock-stair', 'clock-pendulums', 'clock-archive', 'clock-cuckoo', 'clock-dial', 'clock-echo', 'cr-mouth', 'cr-hall', 'cr-geode', 'cr-garden', 'cr-boss', 'cr-lake', 'cr-heart', 'lh-stair', 'lh-lens'];
+    const order = ['hub-street', 'hub-alley-w', 'cat-shaft', 'cat-flooded', 'cat-grotto', 'cat-crypt', 'cat-bones', 'cat-spitters', 'cat-secret1', 'cat-tunnels', 'cat-secret2', 'cat-deep', 'cat-preboss', 'cat-dead', 'cat-boss', 'cat-cocoon', 'roof-entry', 'roof-slope', 'roof-market', 'roof-clock', 'roof-laundry', 'roof-cliff', 'roof-dovecote', 'roof-bridge', 'roof-chimneys', 'roof-vanes', 'roof-belfry', 'roof-arena', 'roof-attic', 'clock-hall', 'clock-works', 'clock-vault', 'clock-stair', 'clock-pendulums', 'clock-archive', 'clock-cuckoo', 'clock-dial', 'clock-echo', 'cr-mouth', 'cr-hall', 'cr-geode', 'cr-garden', 'cr-boss', 'cr-lake', 'cr-heart', 'lh-stair', 'lh-lens'];
     const st = window.__bot = { i: from ? Math.max(0, order.indexOf(from)) : 0, visited: [], frames: 0, path: null, repath: 0 };
     const pass = (w, x, y) => { const t = w.get(x, y); return t === 0 || t === 9 || t === 10 || t === 14 || t === 15 || t === 18 || (t === 16 && x > 280 && y > 0); };
     const clear = (w, x, y) => pass(w, x, y) && pass(w, x + 1, y) && pass(w, x - 1, y) && pass(w, x, y + 1) && pass(w, x, y - 1);
@@ -41,13 +42,17 @@ try {
       }
       return null;
     }
+    // the trials count as passed: their rune barriers fall
+    for (const gt of F.game.world.gates) if (gt.kind === 'trial') for (const [x, y] of gt.tiles) F.game.world.set(x, y, 0);
     (function loop() { st.frames++; requestAnimationFrame(loop); })();
     setInterval(() => {
       const g = F.game; if (!g) return;
-      if (F.mode !== 'play') { F.act(F.mode === 'map' || F.mode === 'shop' ? 'close' : F.mode === 'paused' || F.mode === 'journal' ? 'resume' : F.mode === 'memory' ? 'mem-next' : 'advance'); return; }
+      if (F.mode !== 'play') { F.act(F.mode === 'map' || F.mode === 'shop' || F.mode === 'gates' || F.mode === 'travel' ? 'close' : F.mode === 'paused' || F.mode === 'journal' ? 'resume' : F.mode === 'memory' ? 'mem-next' : 'advance'); return; }
       g.player.hp = g.player.maxHp; // the bot tours; it does not fight for its life
       const p = g.player, tx = Math.floor(p.x / TS), ty = -Math.floor(p.y / TS) - 1;
       const room = g.world.byId[order[st.i % order.length]];
+      // another district: only a Star Gate goes there (the bot steps through without the menu)
+      if (g.room && g.room.zone !== room.zone) { g.lastGreat = 'p:' + room.zone; g._placeAt(g.lastGreat); g._spawnEnemies(); st.path = null; st.gates = (st.gates || 0) + 1; return; }
       if (g.room && g.room.id === room.id && tx > room.x0 + 2 && tx < room.x1 - 2) { st.visited.push(room.id); st.i++; st.path = null; return; }
       if (!st.path || --st.repath <= 0) { st.path = bfs(g.world, tx, ty, room) || bfs(g.world, tx, ty, room, pass); st.repath = 20; if (!st.path) { st.i++; return; } }
       let k = 0; for (let j = 0; j < st.path.length; j++) if (Math.abs(st.path[j][0] - tx) + Math.abs(st.path[j][1] - ty) < 2) k = j;

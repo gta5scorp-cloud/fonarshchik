@@ -186,6 +186,7 @@ export class Sound {
       case 'caw': this._sweep(760, 380, 'sawtooth', t, 0.24, 0.08); this._sweep(700, 330, 'sawtooth', t + 0.27, 0.3, 0.07); this._noise(t, 0.55, 0.08, 1400, 2); break;
       case 'burn': this._noise(t, 0.2, 0.06, 2400, 1.5, 'bandpass', 900); break;
       case 'ui': this._fm(988, 2, 0.6, t, 0.12, 0.05); break;
+      case 'portal': { this._sweep(110, 880, 'sine', t, 0.8, 0.09); this._sweep(220, 1760, 'triangle', t + 0.05, 0.7, 0.03); const ch = K(); ch.forEach((f, i) => this._fm(f * 2, 3, 0.8, t + 0.35 + i * 0.06, 1.4, 0.04)); this._noise(t, 0.9, 0.05, 3000, 0.7, 'bandpass'); break; }
       case 'chime': [392, 587.33, 783.99].forEach((f, i) => this._fm(f, 2.76, 1.2, t + i * 0.02, 2.4, 0.06)); break;
       case 'echo': [659.25, 783.99, 987.77, 1318.5].forEach((f, i) => { this._tone(f, 'sine', t + i * 0.18, 1.8, 0.05, this.echo); this._tone(f, 'sine', t + i * 0.18, 1.8, 0.04); }); break;
       case 'heart': this._sweep(110, 52, 'sine', t, 0.15, 0.26); this._sweep(100, 48, 'sine', t + 0.22, 0.13, 0.17); break;

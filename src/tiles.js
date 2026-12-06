@@ -281,16 +281,27 @@ export function renderChunk(world, cx, cy, createCanvas) {
       const t = world.get(x, y), w = world.getWall(x, y);
       // ---------- wall layer ----------
       if (w !== WALL.NONE) {
-        const m = WMAT[w], r = RAMPS[m.r];
+        let m = WMAT[w], r = RAMPS[m.r];
+        const earthW = w === WALL.STONE || w === WALL.DIRT;
         const eu = !hasWall(x, y + 1), ed = !hasWall(x, y - 1), el = !hasWall(x - 1, y), er = !hasWall(x + 1, y);
+        const fs = sol(x, y), su = sol(x, y + 1), sd = sol(x, y - 1), sl = sol(x - 1, y), sr = sol(x + 1, y);
         for (let ly = 0; ly < TS; ly++) for (let lx = 0; lx < TS; lx++) {
           const gx = x * TS + lx, gy = -(y + 1) * TS + ly;
           // ragged outer edge
           const rag = hash2(S + 40, gx, gy) < 0.5;
           if ((eu && ly === 0 && rag) || (ed && ly === 7 && rag) || (el && lx === 0 && rag) || (er && lx === 7 && rag)) continue;
+          if (earthW) { // stone and earth meet along soft natural seams, not tile squares
+            const dirt = fbm(S + 31, (x + lx / 8) / 6, (y + (7 - ly) / 8) / 6, 3) > 0.58;
+            m = WMAT[dirt ? WALL.DIRT : WALL.STONE]; r = RAMPS[m.r];
+          }
           let v = m.f(S, gx, gy);
           if ((eu && ly <= 1) || (ed && ly >= 6) || (el && lx <= 1) || (er && lx >= 6)) v -= 0.9;
-          put(wd, lpx + lx, tyPx + ly, r[quant(v, r.length, gx, gy)]);
+          // contact shadow: the back wall darkens where solid rock stands in front of it
+          if (!fs) { const d = Math.min(su ? ly : 9, sd ? 7 - ly : 9, sl ? lx : 9, sr ? 7 - lx : 9); if (d < 4) v -= (4 - d) * 0.45; }
+          else v -= 1.2;
+          // depth: the back wall sits darker and cooler than the masses in front of it
+          const c = r[quant(v, r.length, gx, gy)];
+          put(wd, lpx + lx, tyPx + ly, [c[0] * 0.66 | 0, c[1] * 0.68 | 0, Math.min(255, c[2] * 0.78 + 6) | 0]);
         }
       }
       // ---------- front layer ----------
@@ -321,10 +332,11 @@ export function renderChunk(world, cx, cy, createCanvas) {
           if (!roof && cd <= 1 && !m.holes) continue;
           let v = m.f(S, gx, gy);
           if (m.holes) { if (v >= 0) put(fd, lpx + lx, tyPx + ly, r[quant(v, r.length, gx, gy)]); continue; }
-          if (eu) { if (ly === 0) v += 2; else if (ly === 1) v += 1; }
-          if (el && lx === 0) v += 0.8;
-          if (er && lx === 7) v -= 1.4;
-          if (ed) { if (ly === 7) v = 0; else if (ly === 6) v -= 1.2; }
+          if (eu) { if (ly === 0) v += 2.6; else if (ly === 1) v += 1.4; else if (ly === 2) v += 0.4; }
+          if (el) { if (lx === 0) v += 1.2; else if (lx === 1) v += 0.4; }
+          if (er) { if (lx === 7) v -= 1.6; else if (lx === 6) v -= 0.6; }
+          if (ed) { if (ly === 7) v = 0; else if (ly === 6) v -= 1.4; else if (ly === 5) v -= 0.5; }
+          if (!eu && !ed && !el && !er) v -= 0.35; // the inside of a mass sits back, its faces stand out
           if (!roof && cd === 2) v = Math.min(v, 0.5);
           if (roof && eu && el && lx + ly <= 8) v = lx + ly === 7 ? 5.5 : 4.5;
           if (roof && eu && er && ly - lx <= 1) v = ly === lx ? 4.6 : 3.8;
@@ -355,6 +367,22 @@ export function renderChunk(world, cx, cy, createCanvas) {
           }
         }
       }
+    }
+  }
+  // a crisp dark outline round every solid shape, drawn on the open side of its edge: masses read
+  // clearly against the back walls (where grass or a prop already drew there, it is kept)
+  const OUTL = [12, 6, 22];
+  for (let y = base; y < base + CELL_H; y++) {
+    const tyPx = (base + CELL_H - 1 - y) * TS;
+    for (let x = X0; x < X0 + CELL_W; x++) {
+      if (sol(x, y)) continue;
+      const lpx = (x - X0) * TS, k = world.get(x, y);
+      if (k === TILE.WATER) continue;
+      const free = (px2, py2) => fd[((py2) * W + px2) * 4 + 3] === 0;
+      if (sol(x, y - 1)) for (let lx = 0; lx < TS; lx++) if (free(lpx + lx, tyPx + 7)) put(fd, lpx + lx, tyPx + 7, OUTL, 200);
+      if (sol(x, y + 1)) for (let lx = 0; lx < TS; lx++) if (free(lpx + lx, tyPx)) put(fd, lpx + lx, tyPx, OUTL, 230);
+      if (sol(x - 1, y)) for (let ly = 0; ly < TS; ly++) if (free(lpx, tyPx + ly)) put(fd, lpx, tyPx + ly, OUTL, 220);
+      if (sol(x + 1, y)) for (let ly = 0; ly < TS; ly++) if (free(lpx + 7, tyPx + ly)) put(fd, lpx + 7, tyPx + ly, OUTL, 220);
     }
   }
   wctx.putImageData(wimg, 0, 0);
@@ -444,7 +472,7 @@ function drawWindow(ctx, x, y, d) {
 
 function drawFrame(ctx, d, toPx) {
   const T = RAMPS.wTimber, Wd = RAMPS.wood;
-  const x0 = d.x * TS, x1 = (d.x1 + 1) * TS, yTop = toPx(d.x, d.y1)[1], yBot = toPx(d.x, d.y)[1] + TS;
+  const x0 = toPx(d.x, d.y)[0], x1 = toPx(d.x1 + 1, d.y)[0], yTop = toPx(d.x, d.y1)[1], yBot = toPx(d.x, d.y)[1] + TS;
   const beamH = (x, y, w) => { px(ctx, x, y, T[1], w, 3); px(ctx, x, y, T[3], w, 1); px(ctx, x, y + 3, [8, 4, 10], w, 1); };
   const beamV = (x, y, h) => { px(ctx, x, y, T[2], 3, h); px(ctx, x, y, T[4], 1, h); px(ctx, x + 3, y, [8, 4, 10], 1, h); };
   if (d.brick) {
@@ -463,7 +491,7 @@ function drawFrame(ctx, d, toPx) {
   beamH(x0, winBot, x1 - x0);
   // posts between windows and diagonal braces in empty panels
   const posts = [x0];
-  for (let i = 0; i + 1 < d.wins.length; i++) posts.push(Math.round(((d.wins[i] + 2) * TS + d.wins[i + 1] * TS) / 2) - 1);
+  for (let i = 0; i + 1 < d.wins.length; i++) posts.push(x0 + Math.round(((d.wins[i] - d.x + 2) * TS + (d.wins[i + 1] - d.x) * TS) / 2) - 1);
   posts.push(x1 - 4);
   for (const p of posts.slice(1, -1)) beamV(p, yTop, yBot - yTop);
   const pY0 = winBot + 4, pY1 = yBot - 4;

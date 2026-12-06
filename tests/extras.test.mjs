@@ -60,7 +60,7 @@ test('the shy wisp appears, flees, and pays when caught', () => {
   for (let i = 0; i < 30; i++) g._wispUpdate(1 / 60);
   assert.ok(Math.hypot(w.x - g.player.x, w.y - g.player.y) > d0 - 2, 'it runs away');
   const s0 = g.player.sparks; g.player.x = w.x; g.player.y = w.y; g._wispUpdate(1 / 60);
-  assert.equal(g.wisp, null); assert.ok(g.player.sparks >= s0 + 20); assert.equal(g.stats.wisps, 1);
+  assert.equal(g.wisp, null); assert.ok(g.player.sparks >= s0 + 12); assert.equal(g.stats.wisps, 1);
 });
 
 test('the phoenix feather saves the flame from one deadly blow per rest', () => {

@@ -64,5 +64,5 @@ export const MUSHROOM_HUES = [
 export const MUSHROOM_LIGHT = [[60, 220, 230], [200, 80, 255], [140, 240, 70]];
 
 export const AMBIENT = [0.16, 0.13, 0.30]; // night ambient light (bluish violet)
-export const AMBIENT_DEEP = [0.13, 0.1, 0.22]; // underground: dark, but shapes stay readable
+export const AMBIENT_DEEP = [0.15, 0.12, 0.25]; // underground: dark, but shapes stay readable
 export { hex };

@@ -4,6 +4,7 @@ import { tileOf } from './player.js';
 
 const SHOT_SPEED = 220, SHOT_LIFE = 1.2, GRAV = 160, GRAB = 6;
 export const CRIT = 0.1; // chance a spark strikes true for double damage
+export const DROP = 0.5; // share of a shadow's worth that falls as sparks
 
 export function lineOfSight(world, ax, ay, bx, by) {
   const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / 3);
@@ -27,7 +28,8 @@ export class Combat {
   spawnHostile(x, y, vx, vy, gravity = true) { this.shots.push({ x, y, vx, vy, t: 0, hostile: true, g: gravity }); }
 
   drop(e) {
-    const n = Math.round(((e.sparks ?? 3) + Math.floor(this.rng() * 4)) * (e.prop ? 1 : this.mult));
+    // a slow economy: about half a shadow's worth falls as sparks (combo and elites still pay more)
+    const n = Math.round(Math.round((e.sparks ?? 3) * DROP + Math.floor(this.rng() * 2)) * (e.prop ? 1 : this.mult));
     for (let i = 0; i < n; i++) {
       const a = this.rng() * 6.28, s = 30 + this.rng() * 40;
       this.pickups.push({ kind: 'spark', x: e.x, y: e.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 20, t: 0 });

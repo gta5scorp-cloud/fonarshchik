@@ -1,4 +1,4 @@
-// Хранитель часов: the great clock's mechanism, taken by the Darkness when the keeper Ignat asked
+// Хранитель часов: the great clock's mechanism, taken by the Darkness when the keeper Elias asked
 // for time to stop. It sits in the hub of the dial and its two hands sweep the whole arena: touching
 // a hand hurts, so the flame has to circle with them (or dash through). Every attack has a tell:
 //   tick    - the long hand glows, a ghost line shows where it will strike, then it snaps there;

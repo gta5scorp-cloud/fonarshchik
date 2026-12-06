@@ -19,7 +19,7 @@ export const TROPHIES = [
   { id: 'urns', name: 'ГРОЗА ГОРШКОВ', desc: 'РАЗБЕЙ 40 ГОРШКОВ', test: g => st(g, 'urns') >= 40 },
   { id: 'flawless', name: 'БЕЗ ЦАРАПИНЫ', desc: 'ОДОЛЕЙ БОССА БЕЗ РАН', test: g => st(g, 'flawless') >= 1 },
   { id: 'rich', name: 'ИСКРОСБОРЕЦ', desc: 'НАКОПИ 500 ИСКР', test: g => g.player.sparks >= 500 },
-  { id: 'shop', name: 'ЛУЧШИЙ ПОКУПАТЕЛЬ', desc: 'КУПИ ВСЁ В ЛАВКЕ', test: g => SHOP.every(s => g.bought.has(s.id)) },
+  { id: 'shop', name: 'ЛУЧШИЙ ПОКУПАТЕЛЬ', desc: 'КУПИ ВСЁ В ЛАВКЕ', test: g => SHOP.filter(s => !s.use).every(s => g.bought.has(s.id)) },
   { id: 'people', name: 'ВСЕ ДОМА', desc: 'РАЗБУДИ ВСЕХ ЖИТЕЛЕЙ', test: g => g.woke.size >= RESIDENTS.length },
   { id: 'lights', name: 'ГОРОД В ОГНЯХ', desc: 'ЗАЖГИ ВСЕ ФОНАРИ', test: g => g.world.lanterns.every(l => l.lit || l.locked) },
   { id: 'end', name: 'МАЯК ГОРИТ', desc: 'ЗАЖГИ МАЯК СНОВА', test: g => g.ended },
